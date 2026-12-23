@@ -1,0 +1,54 @@
+"""La voix de JARVIS : Henri, en ligne, d'habitude ; Tom, sur ce PC, en mode privé ou sans Internet."""
+import asyncio
+import sys
+import wave
+from functools import lru_cache
+from pathlib import Path
+
+import memoire
+
+if not memoire.PARTAGE:
+    import edge_tts
+
+ICI = Path(__file__).resolve().parent
+EN_LIGNE, LOCALE = ICI / "jarvis_voix.mp3", ICI / "jarvis_voix.wav"
+
+
+async def _henri(texte):
+    await asyncio.wait_for(edge_tts.Communicate(texte, "fr-FR-HenriNeural", rate="+8%", pitch="-2Hz").save(str(EN_LIGNE)), 8)
+
+
+@lru_cache(1)
+def _locale():
+    sys.path.append(str(ICI / "Workspace" / "Studio" / "Lib"))
+    from piper_tts import PiperVoice
+    voix = ICI / "Workspace" / "Studio" / "Voix"
+    return PiperVoice.load(voix / ("fr_FR-siwis-medium.onnx" if memoire.PARTAGE else "fr_FR-tom-medium.onnx"))  # la licence de Tom ne permet pas de le distribuer
+
+
+def carillon():
+    """Trois notes douces pour le réveil, fabriquées ici : aucun son à livrer."""
+    import numpy as np
+    import pygame
+    if not pygame.mixer.get_init():
+        pygame.mixer.init()
+    cadence, _, canaux = pygame.mixer.get_init()
+    t, onde = np.arange(int(cadence * 2.6)) / cadence, 0
+    for rang, note in enumerate((523.25, 659.25, 783.99)):
+        d = np.clip(t - rang * .3, 0, None)
+        onde = onde + (t >= rang * .3) * np.exp(-2.8 * d) * (np.sin(2 * np.pi * note * d) + .3 * np.sin(4 * np.pi * note * d))
+    points = (onde / np.abs(onde).max() * .7 * 32767).astype(np.int16)
+    return pygame.sndarray.make_sound(points if canaux == 1 else np.repeat(points[:, None], canaux, axis=1).copy(order="C"))
+
+
+def generer(texte, prive=False):
+    """Fabrique le son de ce texte et rend son fichier."""
+    if not prive and not memoire.PARTAGE:
+        try:
+            asyncio.run(_henri(texte))
+            return str(EN_LIGNE)
+        except Exception as e:
+            print("Voix en ligne indisponible :", type(e).__name__)
+    with wave.open(str(LOCALE), "wb") as fichier:
+        _locale().synthesize_wav(texte, fichier)
+    return str(LOCALE)

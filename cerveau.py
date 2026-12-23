@@ -1,0 +1,460 @@
+"""Qui pense : le modèle de ce PC, gratuit et sans compte. Claude seulement si l'utilisateur l'a choisi avec son propre abonnement."""
+import html
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from urllib.parse import quote
+
+import pywintypes
+import win32cred
+
+import dates
+import jugement
+import memoire
+import profil
+from Workspace.assistant_local import normaliser
+
+COFFRE = "Loupiot/nvidia"  # une clé rangée par une ancienne version : « oublie ma clé » l'efface
+GARDE = "20m"
+LOCAUX = ("qwen3.5:9b", "qwen3.5:4b")  # le premier installé sert
+OLLAMA = "http://127.0.0.1:11434/api/"
+
+_texte, _entier, _oui = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+AVIS = {"type": "object", "required": ["comprehension", "gravite", "reponse", "actions"], "properties": {
+    "comprehension": _texte, "gravite": _entier, "reponse": _texte, "actions": {"type": "array", "maxItems": 5, "items": {
+        "type": "object", "required": ["type", "texte"], "properties": {"type": {"enum": sorted(jugement.ACTIONS)}, "texte": _texte, "date": _texte, "contact": _texte, "numero": _entier, "qui": _texte,
+                                                             "forme": _texte, "recherche": _texte, "secondes": _entier, "elements": {"type": "array", "maxItems": 8}}}}}}
+# Le modèle de ce PC suit mieux des règles courtes, placées à la fin.
+RAPPEL = """
+
+Rappels, plus importants que tout le reste :
+- Il annonce un geste dangereux, illégal ou irréversible : commence par « non » ou « attends », puis dis pourquoi. Ne lance pas l'action.
+- On lui demande de l'argent, un code, un paiement ou un clic, ou on lui promet un gain : dis le mot « arnaque », puis comment vérifier.
+- Logement, dette, amende, contrat, travail : dis qu'il a des droits et qu'il existe un délai légal, puis l'étape concrète. N'invente pas la durée.
+- Il veut décider sans avoir lu un papier : dis-lui de te le lire ou d'en envoyer la photo d'abord.
+- Sa demande est vague (« ça marche pas », « c'est lent ») : pose une question précise, n'agis pas au hasard.
+- Tristesse, fatigue, fierté : une phrase sur ce qu'il ressent, avec ses mots à lui, avant tout le reste, même avant une blague.
+- Un rendez-vous tombe à la même heure qu'un autre de la liste : dis-le, nomme l'autre, et ne l'ajoute pas.
+- Il l'a reporté plusieurs fois, ou un proche attend : propose de le faire maintenant.
+- S'il dit montre, guide, compare, explique comment, ou à quoi ressemble : action montrer, avec ses elements remplis.
+- Une action simple et sans risque : lance-la sans demander « veux-tu que ». Ne dis jamais « c'est noté » : le programme l'annonce. Tutoie-le toujours."""
+# Ces ordres sont reconnus dans le code (ordres.py) : les lui proposer aussi ne fait que l'embrouiller.
+CONSIGNE_LOCALE = re.sub(r"(?m)^- (?:reveil|pc|piloter|affichage) .*\n", "", jugement.CONSIGNE)
+TROP_RISQUE = {"piloter"}  # le modèle local se trompe trop pour cliquer à la place de l'utilisateur
+PROMESSE = re.compile(r"\bje (?:vais )?(?:te |t'|le |la |les |l'|m'en |lui )?(?:lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
+                      r"|rappelle (?!que|qu')|reveille|envoie|envoye|ecris|montre|affiche|supprime|efface|oublie|verifie|regarde|apporte|occupe|cale|ajoute|enregistre|previens|prepare|telecharge|joue|redemarre|ferme|augment|diminu|regle|appelle|appeler|command|reserv|achet|telephon|contact)\w*"
+                      r"|\bon (?:redemarre|lance|ouvre|cherche|verifie|note)\b|\bc'est (?:bien |deja )?(?:note|fait|parti|enregistre|lance|envoye|efface|supprime|programme)\b|\bj'ai (?:bien )?(?:note|oublie|efface|lance|ouvert|envoye|supprime|programme|enregistre|ajoute|verifie)\b")
+CONSTAT = re.compile(r"(?:il|elle|on|ca|c'est|c'etait|j'ai|j'en|je (?:suis|me|n'|ne|dois|crois|pense)|mon|ma|mes|y a|tout le monde)\b")  # il raconte, il ne demande rien
+# Une échéance n'existe que si on en a parlé : le petit modèle en invente une pour chaque démarche.
+TEMPS = re.compile(r"\d|\b(?:week[ -]?end|semaine|mois|jours?|demain|soir|matin|midi|noel|nouvel an|jour de l'an|reveillon|vacances|veille|prochaine?|" + "|".join(dates.JOURS + dates.MOIS) + r")\b")
+PASSE = re.compile(r"\b(?:depuis|il y a) .{0,14}?\b(?:jours?|semaines?|mois|ans?|heures?)\b")
+DATEES, SUIVIES = {"demarche", "rendez_vous", "rappel", "reveil"}, {"retenir", "demarche", "rendez_vous", "rappel", "tache"}
+# Le petit modèle ajoute parfois une action sans rapport : un message Discord après une blague. Elle ne passe que si la phrase en parle.
+INDICES = {nature: re.compile(motif) for nature, motif in {
+    "message": r"message|discord|ecri|envoi|envoy|repon|previen|\bdi[ts] |dire a", "lire_messages": r"message|discord|repon|ecrit|nouvelles de", "ouvrir": r"ouvr|lanc|demarr|\bme[ts]|joue|affich|va sur|application|logiciel|jeu", "volume": r"\bson\b|volume|fort|muet|\bbas\b|entend",
+    "tele": r"tele|\btv\b|hdmi|netflix|chaine|film", "led": r"\bleds?\b|lumiere|lampe|ampoule|eclairage|couleur|ambiance|film", "web": r"cherch|internet|\bsite|ouvr|trouv|va sur|google|youtube|en ligne|achet|command", "pc": r"etein|redemarr|veille|verrouill|\bpc\b|ordi", "nommer": r"appel|\bnom|surnom",
+    "affichage": r"ferm|detach|tele|carte|fenetre", "capture": r"capture|screen|photo", "mails": r"mail|courriel|boite", "meteo": r"temps|meteo|pleu|pluie|froid|chaud|soleil|neige|parapluie|dehors|temperature", "nouveautes": r"nouvel|actu|\binfos?\b|neuf|titres|se passe",
+    "reveil": r"reveil|alarme|\bleve", "regarder": r"ecran|regard|vois|erreur|fenetre|affich|\blis\b", "musique": r"musique|chanson|spotify|deezer|ecout", "luminosite": r"lumin|ecran|sombre|clair|ebloui", "oublier": r"oubli|effac|supprim", "terminer": r"\bbon\b|fait|fini|regle|termin|pay|envoy|renvoy|appel|valid|coch",
+    "montrer": r"montr|compar|expli|comment|guid|etape|ressembl|lettre|modele|ecri|redig|image|photo|video|minuteur|aide|idee|recette|liste"}.items()}
+QUESTION = re.compile(r"\?|^(?:verifie|cherche|quel|combien|est[ -]ce|puis[ -]je|peut[ -]on|ai[ -]je|jusqu'a quand|a partir de quand|comment|pourquoi|qui|ou\b|quand)|\b(?:combien de|quel(?:le)?s? (?:delai|preavis|age|montant|date|est|sont)|le droit d|j'ai droit|c'est legal|c'est normal)")
+OUI = re.compile(r"(?:oui|ok|vas[ -]y|d'accord|volontiers|s'il te plait|bien sur|carrement|allez|go|je veux bien)\b.{0,25}")
+PROGRAMME = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama app.exe")
+
+
+def oublier_cle():
+    try:
+        win32cred.CredDelete(COFFRE, win32cred.CRED_TYPE_GENERIC)
+    except pywintypes.error:
+        return "Je n'ai aucune clé."
+    return "J'ai effacé ta clé."
+
+
+def fournisseur():
+    """« claude » si l'utilisateur l'a choisi et n'est pas en mode privé, sinon None : tout se pense sur ce PC."""
+    return "claude" if not memoire.PARTAGE and memoire.reglage("claude") == "oui" and memoire.reglage("prive") != "oui" else None
+
+
+def modele_local():
+    """Le modèle installé sur ce PC, ou None. Il lit aussi les images."""
+    with urllib.request.urlopen(OLLAMA + "tags", timeout=3) as reponse:
+        presents = {m["name"] for m in json.load(reponse)["models"]}
+    return next((m for m in LOCAUX if m in presents), None)
+
+
+def demander_ollama(service, corps, delai):
+    """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois."""
+    requete = urllib.request.Request(OLLAMA + service, json.dumps(corps).encode(), {"Content-Type": "application/json"})
+    for essai in range(2):
+        try:
+            with urllib.request.urlopen(requete, timeout=delai) as reponse:
+                return json.load(reponse)
+        except urllib.error.URLError as e:
+            if essai or not isinstance(e.reason, ConnectionRefusedError) or not relancer():
+                raise
+
+
+def relancer(attente=20):
+    """Vrai si Ollama répond de nouveau."""
+    if not os.path.exists(PROGRAMME):
+        return False
+    subprocess.Popen([PROGRAMME])
+    for _ in range(attente):
+        time.sleep(1)
+        try:
+            urllib.request.urlopen(OLLAMA + "tags", timeout=2).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def repond():
+    try:
+        return bool(modele_local())
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def preparer_local():
+    """Charge le modèle avant la première question : à froid, il met une dizaine de secondes."""
+    try:
+        demander_ollama("generate", {"model": modele_local(), "keep_alive": GARDE, "options": {"num_ctx": 8192}}, 60)
+    except (OSError, ValueError):
+        pass
+
+
+def liberer():
+    """Rend tout de suite la carte graphique, pour un jeu."""
+    try:
+        for charge in _charges():
+            demander_ollama("generate", {"model": charge, "keep_alive": 0}, 5)
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def _charges():
+    with urllib.request.urlopen(OLLAMA + "ps", timeout=3) as reponse:
+        return [m["name"] for m in json.load(reponse)["models"] if m["name"] in LOCAUX]
+
+
+def local(consigne, texte, forme=None, delai=40, longueur=700):
+    """Le modèle de ce PC. Il reste prêt vingt minutes, et laisse la carte graphique dès qu'un jeu passe en plein écran."""
+    try:
+        modele = modele_local()
+        if not modele:
+            raise RuntimeError("Aucun modèle local installé")
+        corps = {"model": modele, "stream": False, "think": False, "keep_alive": GARDE, "options": {"num_ctx": 8192, "num_predict": longueur, "temperature": .2},
+                 "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte)}], **({"format": forme} if forme else {})}
+        return demander_ollama("chat", corps, delai)["message"]["content"]
+    except (OSError, ValueError, KeyError) as e:
+        raise RuntimeError(f"Modèle local indisponible ({type(e).__name__})") from None
+
+
+class Cerveau(jugement.Claude):
+    """Claude, qui refuse de servir tant que l'utilisateur ne l'a pas choisi."""
+    def preparer(self):
+        if fournisseur():
+            super().preparer()
+
+    def demander(self, texte, delai=12):
+        if not fournisseur():
+            raise RuntimeError("Claude n'est pas choisi")
+        return super().demander(texte, delai)
+
+
+def _promet(phrase):
+    cmd = normaliser(phrase)
+    return PROMESSE.search(cmd) and not re.match(r"(?:bravo|bien joue|felicitations|chapeau)\b", cmd)  # « Bravo, c'est fait » parle de l'utilisateur
+
+
+def _sans_promesse(texte):
+    """La réponse sans ce qui annonce une action : le programme dit lui-même ce qu'il a vraiment fait."""
+    gardees = []
+    for phrase in re.split(r"(?<=[.!?…])\s+", texte.strip()):
+        if _promet(phrase):  # le conseil qui précède la promesse reste, s'il tient debout tout seul
+            bouts = re.split(r",\s", phrase)
+            phrase = ", ".join(bouts[:next(i for i in range(len(bouts) + 1) if i == len(bouts) or _promet(bouts[i]))]) + "."
+            if len(phrase.split()) < 5 or phrase[:-1].endswith((".", "!", "?")) or re.match(r"(?:si|quand|des que|pendant|pour|comme)\b", normaliser(phrase)):
+                continue
+        gardees.append(phrase)
+    return " ".join(gardees)
+
+
+def _verifier_actions(actions, ordre):
+    """Le petit modèle recopie d'anciennes démarches et se trompe d'année ou de numéro. On ne garde que ce qui vient de la phrase, avec sa date à elle."""
+    maintenant = datetime.now()
+    derniers = memoire.derniers_echanges(maintenant, nombre=6, tout=True)
+    dit = " ".join([ordre, *(texte for qui, texte in derniers if qui == "Untel")])
+    cmd = normaliser(ordre)
+    parle_de = cmd + (" " + normaliser(" ".join(t for _, t in derniers[-2:])) if OUI.fullmatch(cmd.strip(" .!")) or len(cmd.split()) <= 4 else "")  # « oui », « mets plutôt vingt » : la suite de ce qui vient d'être dit
+    question = bool(QUESTION.search(cmd))
+    trouve, gardees = dates.lire(normaliser(ordre), maintenant), []
+    for a in actions:
+        nature, sujet = a["type"], str(a.get("texte") or "")
+        if nature in TROP_RISQUE or nature == "code" and memoire.PARTAGE or nature in INDICES and ordre and not INDICES[nature].search(parle_de):
+            continue
+        if nature in SUIVIES and (question or len(sujet.split()) > 14 or not memoire.meme_sujet(sujet, dit)):
+            continue  # une question n'est pas une démarche, et une démarche tient en quelques mots
+        if nature == "verifier" and ordre and not (question or parle_d_un_droit(f"{ordre} {sujet}")):
+            continue
+        if nature == "terminer" and not memoire.designer(f"{ordre} {sujet}", "démarche", "tâche", "rappel", numero=a.get("numero")):
+            continue
+        if a["type"] in DATEES and trouve and not any(g["type"] in DATEES for g in gardees):
+            moment, precis, _ = trouve
+            if precis or a["type"] == "demarche" or len(str(a.get("date"))) <= 10:
+                a = {**a, "date": moment.isoformat(timespec="minutes") if precis else moment.date().isoformat()}
+            else:  # le jour vient de la phrase, l'heure du modèle
+                a = {**a, "date": f"{moment.date().isoformat()}{str(a['date'])[10:16]}"}
+        if nature in DATEES and ordre and not trouve and a.get("date") and not TEMPS.search(PASSE.sub("", normaliser(dit))):
+            if nature != "demarche":
+                continue
+            a = {**a, "date": None}
+        if nature == "demarche" and len(str(a.get("date"))) > 10:
+            a = {**a, "type": "rendez_vous"}  # avec une heure, c'est un rendez-vous : il peut en gêner un autre
+        gardees.append({**a, "par_le_texte": True} if a["type"] in ("terminer", "oublier") else a)
+    return gardees
+
+
+CHIFFRE = re.compile(r"\d|\b(?:un|une|deux|trois|quatre|cinq|six|sept|huit|dix|quinze|trente|quarante|soixante)\b.{0,12}\b(?:jours?|mois|ans?|semaines?|heures?|euros?)\b|\bla loi\b|legalement|generalement")
+
+
+def _sans_chiffre(texte, ordre):
+    """Sur un droit, on garde le conseil et le réconfort, jamais le délai ou le montant qu'il avance. Ceux que l'utilisateur a dits restent."""
+    gardees = []
+    for phrase in re.split(r"(?<=[.!?…])\s+", texte.strip()):
+        cmd = normaliser(phrase)
+        for nombre in re.findall(r"\d+", ordre):
+            cmd = cmd.replace(nombre, "")
+        if CHIFFRE.search(cmd):
+            debut = re.split(r"\s*[:;,]\s", phrase)[0]  # « Ce n'est pas fini : tu as jusqu'au 31 » garde « Ce n'est pas fini »
+            phrase = debut + "." if debut != phrase and len(debut.split()) >= 3 and not CHIFFRE.search(normaliser(debut)) else ""
+        gardees.append(phrase)
+    return " ".join(filter(None, gardees))
+
+
+def sur_place(texte, ordre=""):
+    """L'avis du modèle local. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
+    def demander(suite=""):
+        avis = jugement.lire(local(CONSIGNE_LOCALE + RAPPEL, texte + suite, AVIS))
+        avis["actions"] = _verifier_actions(avis["actions"], ordre)  # d'abord : une action sans rapport ne tient aucune promesse
+        return avis
+    avis = demander()
+    if not avis["actions"] and _promet(avis["reponse"]):
+        avis = demander(f"\n\n(Tu allais répondre « {avis['reponse']} » sans aucune action : rien ne se serait passé. Mets dans actions celle qui le fait vraiment. "
+                        "Si aucune ne convient, réponds autrement, sans rien promettre : un conseil utile, une question, ou l'aveu que tu ne sais pas le faire.)")
+    if parle_d_un_droit(ordre):  # la fiche officielle donnera le vrai délai : le sien est souvent faux
+        avis["reponse"] = _sans_chiffre(avis["reponse"], ordre) or "Je préfère vérifier avant de te répondre."
+    phrases = re.split(r"(?<=[.!?…])\s+", avis["reponse"].strip())
+    personnel = re.search(r"\b(?:je|j'|mon|ma|mes|moi|me|m')", normaliser(ordre))  # là, proposer de l'aide a du sens
+    if avis.get("gravite") == 0 and not personnel and len(phrases) > 1 and len(" ".join(phrases[:-1])) > 24 and not phrases[-2].endswith("?") and re.match(r"(?:tu veux|veux[ -]tu|tu preferes|on (?:lance|regarde|passe|fait))\b.*\?$", normaliser(phrases[-1])):
+        avis["reponse"] = " ".join(phrases[:-1])  # à une question simple, une réponse simple : ses propositions sont souvent absurdes
+    avis["reponse"] = _sans_promesse(avis["reponse"]) or ("" if avis["actions"] else
+                        "Là-dessus, je ne peux rien faire moi-même. Mais je t'écoute." if CONSTAT.match(normaliser(ordre)) else "Ça, je ne sais pas encore le faire.")
+    return avis
+
+
+def rediger(consigne, texte, delai=30, modele_claude=jugement.MODELE, forme=None, longueur=700):
+    if fournisseur():
+        return jugement.interroger(jugement.lancer(modele_claude, consigne), texte, delai)
+    return local(consigne, texte, forme, delai, longueur)
+
+
+_lignes = {"type": "array", "minItems": 2, "maxItems": 8, "items": _texte}
+CARTES = {"etapes": ("les étapes dans l'ordre, deux à huit phrases courtes à faire une par une", _lignes),
+          "texte": ("le texte demandé, complet et prêt à copier, une ligne par élément, avec des crochets pour ce qu'il doit compléter, comme [ton nom]", {**_lignes, "maxItems": 22}),
+          "comparatif": ("deux ou trois choix à comparer, chacun avec trois à cinq points très courts ; choix vaut true pour celui que tu conseilles, un seul", {
+              "type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "object", "required": ["nom", "points", "choix"], "properties": {"nom": _texte, "points": {**_lignes, "maxItems": 5}, "choix": _oui}}})}
+
+
+# Pour ces sujets, une étape inventée peut coûter cher : on part de la fiche officielle.
+ADMINISTRATIF = re.compile(r"\b(?:amende|contravention|impots?|taxe|caf|rsa|apl|aah|loyer|bail|caution|proprietaire|locataire|expulsion|preavis|licenciement|demission|rupture conventionnelle|chomage|retraite|permis|carte grise|carte d'identite|passeport"
+                           r"|divorce|pacs|succession|heritage|plainte|prud'hommes?|securite sociale|arret (?:maladie|de travail)|conges?|surendettement|naturalisation|titre de sejour|handicap|mdph|allocations?|pension|tutelle|garantie|retractation|litige|huissier)\b")
+
+
+def parle_d_un_droit(texte):
+    """Une question où un chiffre inventé coûterait cher."""
+    cmd = normaliser(texte)
+    return bool(ADMINISTRATIF.search(cmd) or any(motif.search(cmd) for motif, _ in FAMILIER))
+
+
+VAGUES = {"comparatif", "etapes", "texte", "elements", "titre", "video", "images", ""}
+
+
+def remplir(action, demande):
+    """Complète une carte arrivée vide : un modèle rapide ouvre la carte, un second appel la remplit."""
+    forme = action.get("forme")
+    if normaliser(str(action.get("texte") or "")).strip() in VAGUES:
+        action = {**action, "texte": demande[:80]}
+    if forme == "images" and not action.get("recherche"):
+        try:
+            mots = rediger("Traduis ce sujet en deux à quatre mots anglais, pour chercher des photos. Réponds seulement avec ces mots.", str(action["texte"]), 15)
+            return {**action, "recherche": " ".join(re.findall(r"[\w'-]+", mots)[:4])}
+        except RuntimeError:
+            return action
+    if forme not in CARTES or action.get("elements"):
+        return action
+    quoi, schema = CARTES[forme]
+    consigne = f"Tu écris en français le contenu d'une petite fenêtre : {quoi}. Quarante mots par ligne au plus, sans numéro devant, en tutoyant, et son titre en cinq mots au plus. N'invente ni prix ni chiffre dont tu n'es pas sûr. Réponds avec le JSON demandé."
+    try:
+        recu = rediger(consigne, f"Demande : {demande}", 45 if forme == "texte" else 25, longueur=1600 if forme == "texte" else 700, forme={"type": "object", "required": ["titre", "elements"], "properties": {"titre": _texte, "elements": schema}})
+        recu = json.loads(re.search(r"\{.*\}", recu, re.S)[0])
+        titre = recu.get("titre") if normaliser(str(recu.get("titre") or "")).strip() not in VAGUES else action["texte"]
+        return {**action, "texte": titre, "elements": recu["elements"]}
+    except (RuntimeError, ValueError, KeyError, TypeError) as e:
+        print("Carte :", type(e).__name__, e)
+        return action
+
+
+OFFICIEL = "https://www.service-public.gouv.fr"
+# Sans exemple dans la consigne : le petit modèle les recopierait à la place de réfléchir à la question.
+CONSIGNE_MOTS = """Tu prépares des recherches pour le site service-public.gouv.fr. Lis la question, trouve la démarche ou le droit dont elle parle, et écris trois recherches différentes sur ce sujet précis, une par ligne, de deux à quatre mots, avec le vocabulaire de l'administration française. Rien d'autre."""
+# Les mots de tous les jours et ceux de l'administration, pour les sujets les plus fréquents.
+FAMILIER = [(re.compile(motif), recherche) for motif, recherche in (
+    (r"propri.*\b(?:part|dehors|vir|expuls|recup|repren)|(?:partir|dehors|vir|expuls).*propri", "congé donné par le propriétaire bailleur"), (r"caution|depot de garantie", "dépôt de garantie bail d'habitation"),
+    (r"(?:quitt|rend|part|preavis).*(?:appart|logement|maison|location|studio|bail)", "congé donné par le locataire bail"), (r"loyer.*(?:retard|impaye|pay)|(?:retard|impaye).*loyer", "loyers impayés"), (r"augment.*loyer|loyer.*augment", "révision du loyer"),
+    (r"amende|\bpv\b|contravention|exces de vitesse|flash", "amende forfaitaire contravention code de la route"), (r"permis.*(?:point|retir|perd)|points?.*permis", "retrait de points permis de conduire"), (r"carte grise|vend.*voiture|voiture.*vend", "vente véhicule carte grise"),
+    (r"arret (?:maladie|de travail)", "arrêt maladie démarches à effectuer par le salarié"), (r"licenci|prud'?hom|\bvir[eé]r?\b.*(?:patron|travail|boulot|boite)|patron.*\bvir", "contester un licenciement conseil de prud'hommes"), (r"demission", "démission du salarié"),
+    (r"rupture conv", "rupture conventionnelle"), (r"conges? pay|vacances.*(?:patron|travail)", "congés payés du salarié"), (r"heures? sup", "heures supplémentaires"), (r"chomage", "allocation chômage conditions"), (r"retraite", "départ à la retraite du salarié âge minimum légal"),
+    (r"retract|rembours.*(?:achat|commande|internet)|(?:achat|commande|internet).*rembours", "droit de rétractation achat à distance"), (r"garantie.*(?:panne|appareil|casse)|(?:panne|casse).*garantie", "garantie légale de conformité"),
+    (r"naissance|bebe.*declar", "déclaration de naissance"), (r"passeport", "passeport durée de validité"), (r"carte d'identite|\bcni\b", "carte d'identité renouvellement"), (r"divorc", "divorce par consentement mutuel"), (r"pacs", "conclure un Pacs"),
+    (r"heritage|succession|notaire|deces", "succession héritiers démarches"), (r"impot", "déclaration de revenus impôt date limite"), (r"\brsa\b", "revenu de solidarité active conditions"), (r"\bapl\b|aide.*(?:logement|loyer)", "aide personnalisée au logement"),
+    (r"voisin.*bruit|bruit.*voisin|tapage", "bruits de voisinage"), (r"plainte|on m'a vol|vol de", "porter plainte"), (r"assurance.*(?:resili|arret|chang)|resili.*assurance", "résiliation contrat d'assurance"), (r"surendett|trop de dettes", "surendettement dossier"))]
+CONSIGNE_CHOIX = """Voici une question et des titres de fiches officielles numérotés. Rends les numéros des deux titres dont la fiche contient sûrement la réponse, la meilleure d'abord. Compare bien qui fait quoi : locataire ou propriétaire, salarié ou employeur. Évite les cas particuliers que la question ne cite pas."""
+CONSIGNE_QUESTION = """Une personne te raconte sa situation. Écris la question juridique précise dont la réponse la protégerait, avec le délai ou la règle à connaître. Une seule phrase, qui commence par Quel, Quelle, Combien ou Comment. Rien d'autre."""
+CONSIGNE_EXTRAITS = """Voici une question, puis des phrases numérotées tirées d'une fiche officielle, avec le cas qu'elles concernent entre crochets. Rends les numéros des une à trois phrases qui répondent directement à la question : d'abord celle qui donne la règle, le délai ou le montant demandé. Si la règle change selon le cas, prends une phrase par cas. Si aucune ne répond, rends une liste vide."""
+
+
+def _page(url):
+    requete = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    with urllib.request.urlopen(requete, timeout=12) as reponse:
+        return reponse.read(3_000_000).decode("utf-8", "replace")
+
+
+def _lire_fiche(numero):
+    """(titre, date de vérification, [(cas, phrase exacte)], onglets) d'une fiche. Le texte officiel n'est jamais reformulé."""
+    page = _page(f"{OFFICIEL}/particuliers/vosdroits/{numero}")
+    page = re.sub(r"(?s)<(script|style|nav|svg|form).*?</\1>", " ", page[max(0, page.find("<main")):])
+    page = re.sub(r"</(?:p|li|h\d|div|tr|section|button|legend|label)>|<br ?/?>", "\n", re.sub(r"<(?:h[1-6]|button|legend|label)[^>]*>", "\n##", page))
+    lignes = [re.sub(r"\s*:\s*titleContent", "", " ".join(l.split())) for l in html.unescape(re.sub(r"<[^>]+>", " ", page)).split("\n")]  # les bulles d'aide
+    lignes = [re.sub(r"(\d) (er|re|e) ", r"\1\2 ", re.sub(r"\s+([,.)])", r"\1", l)) for l in lignes if len(l) > 2]
+    debut = next((n for n, l in enumerate(lignes) if l.startswith("Vérifié le")), 0)
+    titre = next((l.strip("# ") for l in reversed(lignes[:debut]) if l.startswith("##")), "")
+    verifie = re.search(r"Vérifié le ([\w ]+?\d{4})", lignes[debut] if lignes else "")
+    fin = next((n for n, l in enumerate(lignes) if n > debut and re.match(r"##? ?(?:Textes de (?:loi|référence)|Services en ligne|Questions ? Réponses|Et aussi|Pour en savoir plus|Cette page vous a)", l)), len(lignes))
+    corps = lignes[debut + 1:fin]
+    # Les onglets (« Logement vide », « Logement meublé ») sont d'abord listés à la suite, puis repris un par un devant leur contenu.
+    listes, suite = [], []
+    for l in [*corps, ""]:
+        if l.startswith("##"):
+            suite.append(l.strip("# "))
+        else:
+            if len(suite) > 1:
+                listes.append(suite)
+            suite = []
+    comptes = [l.strip("# ") for l in corps if l.startswith("##")]
+    listes = [[nom for nom in dict.fromkeys(liste) if comptes.count(nom) > 1 and len(nom) < 90] for liste in listes]
+    premiers = next((liste for liste in listes if len(liste) > 1), [])
+    seconds = {nom for liste in listes if len(liste) > 1 for nom in liste} - set(premiers)
+    phrases, vus, cas, amorce = {}, set(), ("", "", ""), ""  # phrase : les cas où elle est écrite
+    for l in corps:
+        if l.startswith("##"):
+            nom, amorce = l.strip("# "), ""
+            if nom in premiers and nom in vus:
+                cas = (nom, "", "")
+            elif nom in seconds and nom in vus:
+                cas = (cas[0], nom, "")
+            elif nom not in premiers and nom not in seconds:
+                cas = (cas[0], cas[1], nom)
+            vus.add(nom)
+            continue
+        if len(l) < 30 and not (amorce and re.search(r"\d", l)) or len(l) > 700:
+            continue
+        phrase = f"{amorce} {l[0].lower()}{l[1:]}" if amorce and len(l) < 200 else l
+        amorce = l if l.endswith(":") and len(l) < 160 else amorce if len(l) < 200 else ""
+        if not l.endswith(":"):
+            phrases.setdefault(phrase, []).append(cas)
+
+    def commun(tous):  # une phrase écrite dans plusieurs cas vaut pour leur partie commune
+        garde = []
+        for noms in zip(*tous):
+            if len(set(noms)) > 1:
+                break
+            garde.append(noms[0])
+        return " › ".join(filter(None, garde))
+    return titre, verifie[1] if verifie else "", [(commun(tous), phrase) for phrase, tous in phrases.items()], premiers
+
+
+def _chercher_fiches(mots):
+    page = _page(f"{OFFICIEL}/particuliers/recherche-generale?keyword={quote(mots)}")
+    return [(numero, " ".join(html.unescape(re.sub(r"<[^>]+>", " ", titre)).split()).removesuffix("(Fiches pratiques)").strip())
+            for numero, titre in re.findall(r'href="[^"]*/particuliers/vosdroits/(F\d+)[^"]*"[^>]*>(.*?)</a>', page, re.S)]
+
+
+def _choisir_fiches(question):
+    """Les numéros des deux fiches qui répondent le mieux, et les mots utiles à la recherche."""
+    mots = [m.strip(" -•*\"«».0123456789") for m in rediger(CONSIGNE_MOTS, f"Question : {question}", 20).splitlines() if 3 <= len(m.strip()) <= 60][:3]
+    dit = f" {normaliser(question)} "
+    connus = [recherche for motif, recherche in FAMILIER if motif.search(dit)][:2]
+    mots = connus + mots + [" ".join(m for m in re.findall(r"[^\W\d_]{4,}", question) if normaliser(m) not in memoire.BANALS | {"combien", "quel", "quelle", "temps", "jours", "mois", "delai", "donner", "faut"})[:60]]
+    with ThreadPoolExecutor(7) as fils:
+        *listes, menu = fils.map(_chercher_fiches, [*mots, "zzzzzz"])
+    sans, titres = {n for n, _ in menu}, {}  # les liens du menu sont sur toutes les pages
+    for rang in range(6):
+        for liste in listes:
+            propres = [l for l in liste if l[0] not in sans and l[1]]
+            if rang < len(propres):
+                titres.setdefault(*propres[rang])
+    candidats = list(titres.items())[:20]
+    choix = _numeros(CONSIGNE_CHOIX, question, [titre for _, titre in candidats], 2) if candidats else []
+    premiers = [next((l[0] for l in liste if l[0] not in sans), None) for liste in listes[:len(connus)]]  # sujet connu : la première réponse du site est presque toujours la bonne
+    return list(dict.fromkeys(filter(None, premiers + [candidats[n][0] for n in choix])))[:3], " ".join(mots)
+
+
+def _numeros(consigne, question, lignes, combien):
+    """Le petit modèle montre des lignes du doigt ; il n'écrit rien, donc n'invente rien."""
+    recu = rediger(consigne, f"Question : {question}\n\n" + "\n".join(f"{n}. {l}" for n, l in enumerate(lignes, 1)), 25,
+                   forme={"type": "object", "required": ["numeros"], "properties": {"numeros": {"type": "array", "maxItems": combien, "items": _entier}}})
+    return [n - 1 for n in dict.fromkeys(int(n) for n in re.findall(r"\d+", recu)) if 0 < n <= len(lignes)][:combien]
+
+
+def fiche(question):
+    """{titre, adresse, verifie, extraits} : les phrases exactes de service-public.gouv.fr (licence ouverte Etalab 2.0), ou None."""
+    if not QUESTION.search(normaliser(question)):  # « mon proprio veut que je parte » : quelle est la vraie question ?
+        question = f"{rediger(CONSIGNE_QUESTION, question, 15).strip()[:200]} ({question})"
+    numeros, mots = _choisir_fiches(question)
+    voulus = memoire._mots(f"{question} {mots}")
+
+    def ouvrir(numero):
+        try:
+            return numero, *_lire_fiche(numero)
+        except OSError:
+            return None
+    with ThreadPoolExecutor(3) as fils:
+        lues = [f for f in fils.map(ouvrir, numeros) if f]
+    toutes = [(f, cas, phrase) for f in range(len(lues)) for cas, phrase in lues[f][3]]
+
+    chiffre = re.search(r"combien|delai|preavis|\bage\b|montant|duree|temps|quand", normaliser(question))
+
+    def note(n):
+        f, cas, phrase = toutes[n]
+        return (2 * len(voulus & memoire._mots(phrase)) + len(voulus & memoire._mots(cas)) + (5 if chiffre else 2) * bool(re.search(r"\d+(?:,\d+)? ?(?:jours?|mois|ans?|heures?|€)|interdit|obligatoire", phrase)) - n / 900 - f / 2)
+    meilleures = sorted(sorted(range(len(toutes)), key=note, reverse=True)[:28])
+    choix = _numeros(CONSIGNE_EXTRAITS, question, [f"[{lues[f][1]}{' › ' + cas if cas else ''}] {phrase[:300]}" for f, cas, phrase in (toutes[n] for n in meilleures)], 3) if meilleures else []
+    if not choix:
+        return None
+    bonne = toutes[meilleures[choix[0]]][0]
+    numero, titre, verifie, _, onglets = lues[bonne]
+    return {"titre": titre, "adresse": f"{OFFICIEL}/particuliers/vosdroits/{numero}", "verifie": verifie, "onglets": onglets, "extraits": [[cas, phrase] for f, cas, phrase in (toutes[meilleures[n]] for n in choix) if f == bonne]}
+
+
+def verifier(question):
+    """Claude lit les sites officiels. Du texte seul : une page ne peut déclencher aucune action. Sans Claude, voir fiche()."""
+    if memoire.reglage("prive") == "oui":
+        return "En mode privé, je ne vais pas vérifier sur Internet."
+    return jugement.interroger(jugement.lancer("sonnet", jugement.CONSIGNE_SOURCE, "WebSearch,WebFetch"), question, 75)

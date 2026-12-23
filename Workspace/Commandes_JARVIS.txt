@@ -1,0 +1,140 @@
+Loupiot   |   Guide des commandes pour Untel
+
+LUI PARLER
+  « Loupiot, … »                  Commence par son nom, puis parle normalement
+  Quand il pose une question     Réponds directement, sans redire son nom
+  Stop                           Il se tait, même en pleine phrase
+  Répète                         Redit sa dernière phrase
+  Que sais-tu faire ?            Quelques exemples à essayer
+  Ouvre le guide                 Cette liste, avec une recherche
+
+SA FENÊTRE
+  Montre ta fenêtre / Cache ta fenêtre      Pour lui écrire. La croix la range sans l'éteindre
+  Ctrl + Alt + J                 L'ouvre depuis n'importe quel programme
+  Au revoir / Ferme-toi          L'éteint
+  Ses yeux, près de l'heure      Sous la petite flèche : un clic montre sa fenêtre, un clic droit ouvre son menu
+
+SON MICRO
+  Coupe ton micro                Il n'entend plus rien, même après un redémarrage
+  Ctrl + Alt + M                 Coupe ou rallume le micro. Si une autre application a pris cette touche, c'est Ctrl + Alt + N : son menu montre la bonne
+  Un micro barré dans ses yeux   Il est coupé. Pour le rallumer : les touches, le bouton « Micro coupé » ou son menu
+
+RAPPELS ET RÉVEIL
+  Rappelle-moi demain à 10 h d'appeler le garage
+  Rappelle-moi dans 20 minutes de sortir le plat
+  Mes rappels                    Ce qui est prévu
+  Annule le rappel du garage
+  Réveille-moi à 7 h             Il sonne jusqu'à ta réponse. Laisse le PC allumé
+  Encore 10 minutes / Stop       Quand il sonne, sans dire son nom
+  Annule mon réveil
+  Minuteur 10 minutes            Un compte à rebours à l'écran
+  Mode concentration             25 minutes sans te déranger
+
+TES PAPIERS ET TES DROITS
+  « J'ai un courrier de l'assurance à renvoyer avant le 8 janvier »      Il note la démarche et te la rappelle
+  « C'est bon pour l'assurance » Il la ferme
+  Mes démarches                  Tout ce qui est en cours
+  « Quel est le délai pour contester une amende ? »      Les phrases exactes de service-public.gouv.fr
+  « Guide-moi pour récupérer ma caution »      La fiche officielle
+  « Écris-moi une lettre pour résilier mon assurance »      Un modèle à copier
+
+TON AGENDA
+  J'ai rendez-vous chez le dentiste lundi à 14 h
+  Mon agenda                     Rendez-vous, rappels et démarches
+  Il prévient une heure avant, et te dit si deux rendez-vous se gênent
+
+SUR INTERNET
+  Ouvre YouTube                  Beaucoup de sites connus, ou une adresse comme leboncoin.fr
+  Cherche une recette de crêpes sur Internet
+  Cherche des tutos de guitare sur YouTube
+  Quoi de neuf                   Les titres du jour, à ouvrir d'un clic
+  Donne-moi l'actualité du sport      Aussi : France, monde, culture, science, technologie
+  Nouvelles le matin / Pas de nouvelles le matin
+  Ma ville est Nantes            Une fois, pour la météo
+  Quel temps fera-t-il demain ?      « Météo à Lyon samedi » marche aussi
+
+MES COMPTES
+  Mes comptes                    Brancher ou débrancher mails, agenda, télé, lumières
+  Mes mails                      Les non lus de la semaine. Il ne fait que lire
+  Résume le mail de la CAF       Le résumé est fait sur ce PC
+  Pour Gmail                     La validation en deux étapes, puis un mot de passe d'application
+  Outlook et Hotmail             Pas encore possible
+
+CE QU'IL TE MONTRE
+  « Montre-moi comment changer un pneu »      Des étapes à cocher
+  « Montre-moi une vidéo de chats »      Ouvre YouTube dans ton navigateur
+  « À quoi ressemble la nébuleuse d'Orion ? »      Des images
+  « Compare la 3070 et la 5070 »      Un comparatif
+  « Regarde mon écran, c'est quoi cette erreur ? »      L'image reste sur ce PC
+  Détache ça / Ferme ça          Pose la carte sur le côté, ou la referme
+
+TON PC
+  Ouvre le bloc-notes            Logiciels, jeux Steam, applications du Store
+  Mets le son à 30 / Monte le son / Coupe le son
+  Mets de la musique             Lance Spotify, Deezer, Apple Music ou Amazon Music
+  Pause musique / Musique suivante
+  Prends une capture d'écran     Rangée dans Images, Captures d'écran
+  Baisse la luminosité           Sur un ordinateur portable
+  Verrouille la session / Mets le PC en veille
+  Éteins le PC dans 30 minutes   Il demande avant. « Annule l'extinction » l'arrête
+  Mon PC rame / Tableau de bord      Processeur, mémoire, disques, et ce qui prend de la place
+  Nettoie le PC                  Les fichiers temporaires de plus d'une semaine. Il demande avant
+  Libère la carte graphique      Il le fait déjà quand un jeu passe en plein écran
+
+ÉCRIRE À QUELQU'UN
+  « Écris à Léo que j'arrive »      Sur Discord. Il vérifie la conversation, demande ton accord, puis envoie
+
+TA TÉLÉ
+  Branche ma télé                Choisis ta marque, puis suis les étapes. « Branche ma télé Samsung » va droit au but
+  LG ou Samsung                  Allumée, sur la même box que le PC. Accepte sur son écran avec la télécommande
+  Une autre marque               Par ton enceinte Alexa ou Google : il lui parle à voix haute
+  Allume la télé / Éteins la télé      Pour l'allumer, active l'allumage par le réseau dans ses réglages
+  Mets Netflix sur la télé       Une application, par son nom
+  Mets la télé à 15 / Monte la télé / Baisse la télé
+  Coupe le son de la télé / Remets le son de la télé
+  Mets la télé en pause
+
+TES LUMIÈRES
+  Branche mes lumières           Choisis ta marque, puis suis les étapes
+  Philips Hue                    Appuie sur le gros bouton de son pont quand il te le demande
+  WiZ                            Il les trouve sur ta box. Les plus récentes demandent une clé de l'application WiZ
+  Govee                          Govee Home, Profil, Paramètres, « Demander une clé API ». La clé, gratuite, arrive par e-mail
+  Une autre marque               IKEA, Tapo, Smart Life, Calex… par ton enceinte Alexa ou Google
+  Allume la lumière / Éteins la lumière
+  Mets la lumière à 40 / Mets la lumière en bleu
+  Mode film                      Govee seulement : l'instantané « Film » de Govee Home
+
+SA MÉMOIRE
+  Souviens-toi que ma sœur aime les plantes
+  Que sais-tu de moi ?           Tout ce qu'il retient
+  Oublie ce que tu sais sur ma sœur      Il demande avant d'effacer
+  Oublie tout                    Souvenirs, conversations, comptes et sauvegardes. Il demande avant
+  Prends une note acheter des piles / Lis mes notes
+  Ajoute une tâche réserver le train / Mes tâches / Termine la tâche 2
+
+CE QU'IL FAIT TOUT SEUL
+  Le matin                       Rendez-vous, échéances et météo
+  Le soir                        Bilan de la journée et programme du lendemain
+  En appel ou en réunion         Il écrit au lieu de parler
+  La nuit et en plein écran      Il se tait, sauf pour tes rappels
+  Ne me dérange pas pendant deux heures      Ou « jusqu'à 18 h »
+  « Pas maintenant » trois fois de suite      Il arrête ce sujet. « Reprends le briefing » le remet
+
+SES MODES
+  Mode privé                     Plus rien ne part sur Internet
+  Mode connecté                  Météo, recherches, images et nouvelles
+  Mode calme / Mode normal       Sans humour / avec humour
+
+SON NOM ET LE TIEN
+  Appelle-toi Nova               Il répond ensuite à « Nova »
+  Je m'appelle Untel
+
+POUR JOUER
+  Mes jeux Steam / Choisis un jeu
+  Pile ou face / Lance un dé / Nombre au hasard entre 1 et 100
+
+SES DONNÉES
+  Sa mémoire                     Sur ce PC, en clair : ne lui confie ni mot de passe ni code
+  Ses conversations              Gardées trente jours
+  Copie quotidienne              Dans Loupiot-Sauvegardes, dans ton dossier utilisateur, les quatorze dernières
+  Revenir à une copie            Ferme-le. Dans le fichier zip, prends organisation.sqlite3 et mets-le à la place du sien, dans son dossier Workspace

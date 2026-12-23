@@ -1,0 +1,110 @@
+# Loupiot
+
+**Un assistant vocal français pour Windows. Gratuit, sans compte, il réfléchit sur ton PC.**
+
+Il vit dans deux petits yeux en haut de ton écran. Tu lui parles normalement, il t'écoute, te répond et agit.
+
+![Les yeux de Loupiot : il attend, écoute, réfléchit, répond, demande ton accord](images/yeux.png)
+
+## Installer
+
+1. Télécharge **[Loupiot-Installation.exe](../../releases/latest/download/Loupiot-Installation.exe)** (environ 760 Mo).
+2. Ouvre-le. Le fichier n'est pas signé par un éditeur payant : si Windows affiche un avertissement, vérifie qu'il vient bien de cette page, puis clique sur « Informations complémentaires » et « Exécuter quand même ».
+3. Au premier lancement, donne ton prénom et choisis son nom. Il télécharge son cerveau (jusqu'à 8,7 Go), puis il démarre.
+
+<img src="images/accueil.png" alt="La fenêtre d'accueil : ton prénom, son nom, et le téléchargement" width="380">
+
+| Il faut | Conseillé |
+|---|---|
+| Windows 10 ou 11, 64 bits | Windows 11 |
+| 8 Go de mémoire | 16 Go de mémoire |
+| Un micro, ou le clavier | Une carte NVIDIA de 8 Go. Sans elle, il est lent et comprend moins bien |
+| 15 Go libres, et Internet pour l'installation | |
+
+## Ce qu'il sait faire
+
+<img src="images/fenetre.png" alt="La fenêtre de conversation" width="420">
+
+Dis son nom, puis parle-lui. Il s'appelle Loupiot, ou comme tu veux. Pour voir toutes les commandes : « Loupiot, ouvre le guide ».
+
+- **Tes rappels et ton réveil :** « Rappelle-moi demain à dix heures d'appeler le garage. » « Réveille-moi à sept heures. »
+- **Tes papiers :** « J'ai reçu un courrier de l'assurance, à renvoyer avant le 8 janvier. » Il note la démarche et te la rappelle.
+- **Tes droits :** « Quel est le délai pour contester une amende ? » Il lit les phrases exactes de service-public.gouv.fr, avec leur date.
+- **Tes mails :** il lit les non lus et résume celui que tu veux, sans jamais répondre, effacer ni marquer comme lu.
+- **Ta journée :** le matin, tes rendez-vous et la météo. Il prévient une heure avant chaque rendez-vous.
+- **Montrer plutôt que dire :** images, étapes à cocher, comparatifs, minuteurs. Les vidéos s'ouvrent dans ton navigateur.
+- **Ton PC :** ouvrir un jeu, un logiciel ou un site, chercher sur Internet, régler le son, prendre une capture, expliquer ce qui est à l'écran, éteindre dans une demi-heure.
+- **Discord :** il écrit un message, et te demande avant de l'envoyer.
+- **Ta maison :** ta télé et tes lumières. Tu choisis ta marque, il te montre les étapes.
+- **Ton calme :** « Ne me dérange pas pendant deux heures. » En appel, il écrit au lieu de parler.
+- **Les nouvelles :** les titres du jour, à ouvrir d'un clic.
+
+<img src="images/etapes.png" alt="Une carte d'étapes à cocher" width="400"> <img src="images/comparatif.png" alt="Une carte qui compare deux choix" width="430">
+
+## Couper son micro
+
+Clique sur « Micro » dans sa fenêtre, dis « coupe ton micro » ou fais **Ctrl + Alt + M** (**N** si une autre application a déjà pris cette touche). Le micro est vraiment fermé, et ses yeux affichent un micro barré tant qu'il l'est. **Ctrl + Alt + J** ouvre sa fenêtre pour lui écrire.
+
+## Le fermer
+
+Dis « au revoir » ou « ferme-toi ». Ou clique droit sur ses yeux, près de l'heure (souvent cachés sous la petite flèche), puis « Fermer ».
+
+## Brancher tes comptes et ta maison
+
+Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Comptes » : chaque compte se branche et se débranche d'un clic. Tes accès sont rangés dans le coffre de ta session Windows, jamais dans un fichier.
+
+<img src="images/comptes.png" alt="L'écran des comptes" width="400">
+
+| | Comment faire |
+|---|---|
+| **Télé LG ou Samsung** | Allume-la, sur la même box que le PC. Clique sur « Brancher », puis accepte sur son écran avec la télécommande. Pour l'allumer ensuite à la voix, active l'allumage par le réseau dans ses réglages |
+| **Philips Hue** | Clique sur « Brancher », puis appuie sur le gros bouton du pont Hue |
+| **WiZ** | Clique sur « Brancher » : il les cherche sur ta box. Les ampoules récentes demandent une clé, dans l'export « intégration locale » de l'application WiZ |
+| **Govee** | Elles marchent déjà dans l'application Govee Home. Là : Profil, Paramètres, « Demander une clé API ». La clé est gratuite et arrive par e-mail : colle-la |
+| **Une autre marque** (Sony, Philips, TCL, IKEA, Tapo, Smart Life, Calex…) | Si elle obéit déjà à une enceinte Alexa ou Google : Loupiot parle à l'enceinte à voix haute, « Alexa, allume la lumière ». Il faut qu'elle entende ton PC |
+| **Mails** | Gmail, Yahoo, iCloud, Orange, Free, SFR et La Poste. Pour Gmail, il faut la validation en deux étapes et un [mot de passe d'application](https://support.google.com/accounts/answer/185833). Il ouvre toute ta boîte : Loupiot ne s'en sert que pour lire, et tu peux l'annuler chez Google à tout moment |
+| **Google Agenda** | L'adresse secrète de ton agenda, en lecture seule. La carte t'explique où la trouver |
+
+**Essayé pour de vrai :** télé LG et lumières Govee. **À l'essai :** Samsung, Philips Hue, WiZ et les enceintes suivent leur documentation, mais personne ne les a encore essayées. [Dis-nous](../../issues) si ça marche chez toi.
+
+**Pas encore :** Outlook et Hotmail.
+
+<img src="images/marques.png" alt="Le choix de sa marque de lumières" width="400">
+
+## Ta vie privée
+
+- **Restent sur ton PC :** ta voix, tes phrases, ta mémoire, tes fichiers, ton écran et le contenu de tes mails.
+- **Passent par Internet :** la météo (la position approchée de ta ville, chez Open-Meteo, qui garde ses journaux techniques 90 jours), les mots que tu lui fais chercher, les images, les nouvelles, les fiches de service-public.gouv.fr, les comptes que tu branches, tes lumières et la recherche de mises à jour.
+- **« Mode privé »** coupe tout cela.
+- **Il demande** avant d'envoyer un message, d'effacer un souvenir ou d'éteindre le PC.
+- **Tes conversations** sont gardées trente jours. « Oublie tout » efface souvenirs, conversations, comptes et sauvegardes.
+- Sa mémoire est enregistrée en clair sur ton PC : ne lui confie ni mot de passe ni code.
+
+## Ses limites
+
+- **Il peut se tromper**, surtout sur le droit, la santé et l'argent. Vérifie toujours.
+- **Ce n'est pas un service d'urgence.** En danger : 15, 18 ou 112.
+- C'est une première version, essayée sur peu de PC. Un problème ? [Raconte-le ici](../../issues), sans information personnelle.
+
+## Mises à jour
+
+Il regarde une fois par jour s'il existe une nouvelle version et te demande avant de l'installer. Chaque mise à jour est signée : une version modifiée par quelqu'un d'autre est refusée. Si la nouvelle version plante au démarrage, il revient à l'ancienne.
+
+## Désinstaller
+
+Dans les Paramètres de Windows. Tes accès aux comptes sont effacés, et il te demande s'il doit effacer aussi sa mémoire. Ollama et Qwen se désinstallent à part.
+
+## Licence et remerciements
+
+Logiciel libre, sous licence [GNU GPL version 3](LICENSE). Tu peux le lire, le modifier et le partager aux mêmes conditions.
+
+- Réflexion : [Qwen 3.5](https://ollama.com/library/qwen3.5) avec [Ollama](https://ollama.com)
+- Écoute : [Whisper](https://github.com/openai/whisper) avec [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+- Voix : [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL 3) et la voix [Siwis](https://datashare.is.ed.ac.uk/handle/10283/2353) (CC BY 4.0)
+- Interface : PyQt6 (GPL 3)
+- Samsung, Philips Hue et WiZ : d'après [samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api), [aiohue](https://github.com/home-assistant-libs/aiohue) et [pywizlight](https://github.com/sbidy/pywizlight)
+- Droits et démarches : [Service Public](https://www.service-public.gouv.fr) / DILA ([Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/))
+- Images : [Openverse](https://openverse.org), avec l'auteur et la licence de chacune
+- Météo : [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), lieux [GeoNames](https://www.geonames.org)
+
+Projet personnel et indépendant, sans lien avec les marques citées.

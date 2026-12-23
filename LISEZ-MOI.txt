@@ -1,0 +1,17 @@
+﻿Loupiot — assistant vocal pour Windows. Gratuit, sans compte, il réfléchit sur ton PC.
+
+DÉMARRER    Ouvre Loupiot depuis le menu Démarrer. Au premier lancement, il demande ton prénom et télécharge son cerveau.
+IL FAUT     Windows 10 ou 11 (64 bits), 8 Go de mémoire, un micro, 15 Go libres.
+            Conseillé : 16 Go de mémoire et une carte NVIDIA de 8 Go. Sans elle, il est lent et comprend moins bien.
+INTERNET    Ta voix, tes phrases et ta mémoire restent sur ce PC. Il va sur Internet pour les images, les vidéos, les nouvelles,
+            les fiches de service-public.gouv.fr et les appareils que tu branches. « Mode privé » coupe tout cela.
+LIMITES     Il peut se tromper, surtout sur le droit, la santé et l'argent : vérifie. En cas de danger, appelle le 15, le 18 ou le 112.
+
+DÉSINSTALLER  Dans les Paramètres de Windows. Tes comptes branchés sont effacés, et il demande s'il doit effacer aussi sa mémoire.
+            Ollama et Qwen se désinstallent à part.
+
+LICENCES    Ce programme est libre, sous licence GNU GPL version 3 (fichier LICENCE.txt). Son code source est dans ce dossier.
+            Voix : Siwis (université d'Édimbourg, CC BY 4.0, voir Workspace/Studio/Voix), moteur Piper (GPL 3).
+            Écoute : Whisper « small » (OpenAI et SYSTRAN, MIT). Interface : PyQt6 (GPL 3).
+            Météo : Open-Meteo.com (CC BY 4.0), lieux GeoNames.
+            Les licences des autres composants sont dans Python/Lib/site-packages, dossiers « .dist-info ».
