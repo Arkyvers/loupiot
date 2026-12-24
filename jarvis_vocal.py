@@ -288,6 +288,9 @@ def thread_micro():
                 repos()
             time.sleep(5)
 
+# « J'ai dit, lis mes mails » : la deuxième fois, seul l'ordre compte.
+INSISTE = re.compile(r"^(?:non,? )?(?:j'ai dit|je (?:te )?dis|je t'ai dit(?: de)?)[ ,:]+(?=(?:allume|éteins|ouvre|lance|mets|lis|coupe|monte|baisse|cherche|montre|branche|annule|rappelle|réveille|prends|ferme|mode|led)\b)", re.I)
+
 def thread_oreille():
     global oreille_prete
     try:
@@ -344,6 +347,7 @@ def entendre(ecoute, son, debut):
             pass  # la version locale suffit
     if doute and appele:
         ordre = oreille.retirer_nom(ordre)
+    ordre = oreille.corriger(ordre)
     interrompre()
     if appele and not ordre:
         parler("Oui ?")
@@ -1063,6 +1067,7 @@ def thread_cerveau():
         if nom and nom[0] == 0 and ordre[nom[1]:].strip(" ,.!?:;-"):
             ordre = ordre[nom[1]:].strip(" ,.!?:;-")  # « Nova, monte le son » écrit au clavier
         log_ui(f"Untel ({source_msg})", ordre)
+        ordre = INSISTE.sub("", ordre)
         mot = normaliser(ordre).replace("-", " ").strip(" .!?")
         if re.search(r"\b(?:merci|bravo|bien joue|je t'aime|je t'adore|t'es le meilleur)\b", mot):
             ilot.reagir("amour", 3)

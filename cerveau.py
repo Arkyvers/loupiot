@@ -47,7 +47,7 @@ Rappels, plus importants que tout le reste :
 # Ces ordres sont reconnus dans le code (ordres.py) : les lui proposer aussi ne fait que l'embrouiller.
 CONSIGNE_LOCALE = re.sub(r"(?m)^- (?:reveil|pc|piloter|affichage) .*\n", "", jugement.CONSIGNE)
 TROP_RISQUE = {"piloter"}  # le modèle local se trompe trop pour cliquer à la place de l'utilisateur
-PROMESSE = re.compile(r"\bje (?:vais )?(?:te |t'|le |la |les |l'|m'en |lui )?(?:lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
+PROMESSE = re.compile(r"\bj(?:e |')(?:vais )?(?:te |t'|le |la |les |l'|m'en |lui )?(?:lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
                       r"|rappelle (?!que|qu')|reveille|envoie|envoye|ecris|montre|affiche|supprime|efface|oublie|verifie|regarde|apporte|occupe|cale|ajoute|enregistre|previens|prepare|telecharge|joue|redemarre|ferme|augment|diminu|regle|appelle|appeler|command|reserv|achet|telephon|contact)\w*"
                       r"|\bon (?:redemarre|lance|ouvre|cherche|verifie|note)\b|\bc'est (?:bien |deja )?(?:note|fait|parti|enregistre|lance|envoye|efface|supprime|programme)\b|\bj'ai (?:bien )?(?:note|oublie|efface|lance|ouvert|envoye|supprime|programme|enregistre|ajoute|verifie)\b")
 CONSTAT = re.compile(r"(?:il|elle|on|ca|c'est|c'etait|j'ai|j'en|je (?:suis|me|n'|ne|dois|crois|pense)|mon|ma|mes|y a|tout le monde)\b")  # il raconte, il ne demande rien
@@ -199,6 +199,8 @@ def _verifier_actions(actions, ordre):
         nature, sujet = a["type"], str(a.get("texte") or "")
         if nature in TROP_RISQUE or nature == "code" and memoire.PARTAGE or nature in INDICES and ordre and not INDICES[nature].search(parle_de):
             continue
+        if nature == "ouvrir" and ordre and not OUI.fullmatch(cmd.strip(" .!")) and not INDICES[nature].search(cmd) and not memoire.meme_sujet(sujet, dit):
+            continue  # un logiciel dont personne n'a parlé
         if nature in SUIVIES and (question or len(sujet.split()) > 14 or not memoire.meme_sujet(sujet, dit)):
             continue  # une question n'est pas une démarche, et une démarche tient en quelques mots
         if nature == "verifier" and ordre and not (question or parle_d_un_droit(f"{ordre} {sujet}")):
@@ -240,6 +242,11 @@ def _sans_chiffre(texte, ordre):
 
 def sur_place(texte, ordre=""):
     """L'avis du modèle local. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
+    if OUI.fullmatch(normaliser(ordre).strip(" .!")):  # il oublie sinon ce qu'il vient de proposer
+        dit = next((t for q, t in reversed(memoire.derniers_echanges(datetime.now(), nombre=2, tout=True)) if q == "JARVIS"), "")
+        if "?" in dit:
+            texte += f"\n\n(Il dit oui à ta question : « {dit} » Fais-le maintenant avec l'action qui convient, sans redemander.)"
+
     def demander(suite=""):
         avis = jugement.lire(local(CONSIGNE_LOCALE + RAPPEL, texte + suite, AVIS))
         avis["actions"] = _verifier_actions(avis["actions"], ordre)  # d'abord : une action sans rapport ne tient aucune promesse

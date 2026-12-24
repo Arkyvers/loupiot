@@ -405,6 +405,7 @@ def agir(action, premier_plan, accord):
     if nature == "lire_messages":
         return lire_reponse_discord(action.get("contact") or "", premier_plan)
     if nature == "ouvrir" and texte:
+        texte = re.sub(r"^(?:(?:une?|le|la|les|mon|ma|mes) |l')", "", str(texte), flags=re.I)
         return lancer_cible(str(texte)) or (machine.web(str(texte)) if machine.adresse(str(texte)) else f"Je ne trouve pas {texte} sur ce PC. Dis « cherche {texte} sur Internet » si c'est un site.")
     if nature == "volume":
         return regler_volume(texte)

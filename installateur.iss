@@ -14,8 +14,8 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-LicenseFile=JARVIS\LICENCE.txt
-InfoBeforeFile=JARVIS\LISEZ-MOI.txt
+LicenseFile=Vierge\LICENCE.txt
+InfoBeforeFile=Vierge\LISEZ-MOI.txt
 OutputDir=Sortie
 OutputBaseFilename={#Nom}-Installation
 Compression=lzma2/normal
@@ -32,7 +32,7 @@ Name: "bureau"; Description: "Mettre un raccourci sur le Bureau"
 Name: "demarrage"; Description: "Démarrer avec Windows"; Flags: unchecked
 
 [Files]
-Source: "JARVIS\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "Vierge\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"

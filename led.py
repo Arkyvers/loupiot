@@ -135,7 +135,7 @@ def commander(ordre):
     """Les phrases exactes sur les LED. None : ce n'en est pas une."""
     cmd = " ".join(re.sub(r"^jarvis\W+", "", normaliser(ordre)).strip(" .!?").split())
     for motif, voulu in ((rf"allume {LEDS}", "allumer"), (rf"(?:eteins|coupe) {LEDS}", "eteindre"),
-                         (rf"(?:mets|regle) {LEDS} a (\d+)(?: ?%| pour ?cent)?", "intensite {0}"), (rf"(?:mets {LEDS} en )?mode film", "film"), (rf"mets {LEDS} en (\w+)", "{0}")):
+                         (rf"(?:mets|regle) {LEDS} a (\d+)(?: ?%| pour ?cent)?", "intensite {0}"), (rf"(?:(?:mets )?{LEDS} en )?mode (?:film|cinema)|(?:mets |lance |fais )?(?:une |l')?ambiance (?:de )?(?:film|cinema)", "film"), (rf"mets {LEDS} en (\w+)", "{0}")):
         trouve = re.fullmatch(motif, cmd)
         if trouve:
             return executer(voulu.format(*trouve.groups()))

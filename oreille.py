@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("CT2_USE_MKL", "0")  # sur un processeur Intel, sa bibliothèque réserve 2,2 Go au lieu de 0,3 sans aller plus vite
 import faster_whisper.transcribe as whisper
 
 import profil
@@ -15,6 +16,11 @@ AVANT_LE_NOM = re.compile(r"(?:(?:dis[- ]moi|dis|s['’]il te pla[iî]t|hey|hé|
 INVENTIONS = re.compile(r"sous-titr|amara\.org|cette vidéo|abonnez-vous", re.I)  # ce que Whisper écrit quand il n'entend que du bruit
 LIVRE = Path(__file__).resolve().parent / "Modeles" / "whisper-small"  # fourni avec la version partagée
 PONCTUATION = " ,.!?:;-"
+# « Mets » et « mais », « lis » et « lit » sont le même son : en tête d'une phrase qui lui est adressée, c'est un ordre.
+SUITE = r"(?=(?:la|le|les|une?|de la|du|des|en|moi)\b|l['’])"
+PAREILS = ((rf"(?:mais|met|m['’]est|main?) {SUITE}(?!.*\b(?:est|sont|était|a|ont|marche|fonctionne)\b)", "mets "), (r"(?:mais|met|m['’]est) (?=\S+(?: \S+)? sur (?:la|ma) (?:télé|tv))", "mets "),
+           (r"(?:lits?|lie?) (?=(?:mes|mon|ma|moi|le|la|les)\b|l['’])", "lis "), (rf"(?:éteint|étain) {SUITE}", "éteins "), (rf"prend {SUITE}", "prends "),
+           (r"(ouvre|lance) le blocs?[ -]?(?:notes?|nat|net|not)\b", r"\1 le bloc-notes"))
 
 
 def trouver_nom(texte):
@@ -48,10 +54,18 @@ class Oreille:
 
     def entendre(self, son):
         """Le texte d'un son (float32, 16 kHz), vide si personne ne parle."""
+        nom = profil.assistant()
+        exemples = f"{nom}, allume la télé. {nom}, lis mes mails. {nom}, mets les LED en mode film."  # mesuré avec du bruit : son nom reconnu 90 fois sur 90 au lieu de 66
         segments, _ = self.modele.transcribe(son, language="fr", beam_size=5, temperature=0, condition_on_previous_text=False,
-                                             without_timestamps=True, max_new_tokens=80, hotwords=profil.assistant())
+                                             without_timestamps=True, max_new_tokens=80, initial_prompt=exemples)
         texte = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.35)
         return "" if INVENTIONS.search(texte) else texte
+
+
+def corriger(ordre):
+    for motif, juste in PAREILS:
+        ordre = re.sub("^" + motif, juste, ordre, flags=re.I)
+    return ordre
 
 
 def appel(texte):

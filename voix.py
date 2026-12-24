@@ -21,9 +21,13 @@ async def _henri(texte):
 @lru_cache(1)
 def _locale():
     sys.path.append(str(ICI / "Workspace" / "Studio" / "Lib"))
+    import onnxruntime
     from piper_tts import PiperVoice
-    voix = ICI / "Workspace" / "Studio" / "Voix"
-    return PiperVoice.load(voix / ("fr_FR-siwis-medium.onnx" if memoire.PARTAGE else "fr_FR-tom-medium.onnx"))  # la licence de Tom ne permet pas de le distribuer
+    chemin = ICI / "Workspace" / "Studio" / "Voix" / ("fr_FR-siwis-medium.onnx" if memoire.PARTAGE else "fr_FR-tom-medium.onnx")  # la licence de Tom ne permet pas de le distribuer
+    voix, options = PiperVoice.load(chemin), onnxruntime.SessionOptions()
+    options.enable_cpu_mem_arena = False  # sinon il garde pour toujours la mémoire de sa plus longue phrase, jusqu'à plus d'un gigaoctet
+    voix.session = onnxruntime.InferenceSession(str(chemin), options, providers=["CPUExecutionProvider"])
+    return voix
 
 
 def carillon():
