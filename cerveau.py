@@ -18,6 +18,7 @@ import dates
 import jugement
 import memoire
 import profil
+import secours
 from Workspace.assistant_local import normaliser
 
 COFFRE = "Loupiot/nvidia"  # une clé rangée par une ancienne version : « oublie ma clé » l'efface
@@ -240,21 +241,22 @@ def _sans_chiffre(texte, ordre):
     return " ".join(filter(None, gardees))
 
 
-def sur_place(texte, ordre=""):
-    """L'avis du modèle local. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
+def sur_place(texte, ordre="", leger=None):
+    """L'avis du modèle local, ou du secours en ligne, qui ne reçoit que `leger`. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
     if OUI.fullmatch(normaliser(ordre).strip(" .!")):  # il oublie sinon ce qu'il vient de proposer
         dit = next((t for q, t in reversed(memoire.derniers_echanges(datetime.now(), nombre=2, tout=True)) if q == "JARVIS"), "")
         if "?" in dit:
             texte += f"\n\n(Il dit oui à ta question : « {dit} » Fais-le maintenant avec l'action qui convient, sans redemander.)"
 
-    def demander(suite=""):
-        avis = jugement.lire(local(CONSIGNE_LOCALE + RAPPEL, texte + suite, AVIS))
+    def demander(suite="", leger=leger):
+        avis = secours.ou_pc(lambda: jugement.lire(local(CONSIGNE_LOCALE + RAPPEL, texte + suite, AVIS)),
+                             leger and (lambda: {**jugement.lire(secours.demander(CONSIGNE_LOCALE + RAPPEL, leger + suite, AVIS)), "en_ligne": True}))
         avis["actions"] = _verifier_actions(avis["actions"], ordre)  # d'abord : une action sans rapport ne tient aucune promesse
         return avis
     avis = demander()
     if not avis["actions"] and _promet(avis["reponse"]):
         avis = demander(f"\n\n(Tu allais répondre « {avis['reponse']} » sans aucune action : rien ne se serait passé. Mets dans actions celle qui le fait vraiment. "
-                        "Si aucune ne convient, réponds autrement, sans rien promettre : un conseil utile, une question, ou l'aveu que tu ne sais pas le faire.)")
+                        "Si aucune ne convient, réponds autrement, sans rien promettre : un conseil utile, une question, ou l'aveu que tu ne sais pas le faire.)", leger if avis.get("en_ligne") else None)  # pensé sur ce PC, il a pu citer la mémoire : ça ne part pas
     if parle_d_un_droit(ordre):  # la fiche officielle donnera le vrai délai : le sien est souvent faux
         avis["reponse"] = _sans_chiffre(avis["reponse"], ordre) or "Je préfère vérifier avant de te répondre."
     phrases = re.split(r"(?<=[.!?…])\s+", avis["reponse"].strip())
@@ -263,13 +265,15 @@ def sur_place(texte, ordre=""):
         avis["reponse"] = " ".join(phrases[:-1])  # à une question simple, une réponse simple : ses propositions sont souvent absurdes
     avis["reponse"] = _sans_promesse(avis["reponse"]) or ("" if avis["actions"] else
                         "Là-dessus, je ne peux rien faire moi-même. Mais je t'écoute." if CONSTAT.match(normaliser(ordre)) else "Ça, je ne sais pas encore le faire.")
+    if avis.get("en_ligne"):
+        secours.echanges.append((ordre, avis["reponse"]))
     return avis
 
 
 def rediger(consigne, texte, delai=30, modele_claude=jugement.MODELE, forme=None, longueur=700):
     if fournisseur():
         return jugement.interroger(jugement.lancer(modele_claude, consigne), texte, delai)
-    return local(consigne, texte, forme, delai, longueur)
+    return secours.ou_pc(lambda: local(consigne, texte, forme, delai, longueur), lambda: secours.demander(consigne, texte, forme, longueur, delai))
 
 
 _lignes = {"type": "array", "minItems": 2, "maxItems": 8, "items": _texte}

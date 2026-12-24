@@ -338,6 +338,7 @@ def tout_oublier(accord):
     memoire.tout_effacer()
     for compte in coffre.COMPTES:
         coffre.effacer(compte)
+    cerveau.secours.echanges.clear()
     for copie in sauvegarde.copies():
         copie.unlink(missing_ok=True)
     return "C'est effacé. Je repars de zéro."

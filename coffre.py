@@ -5,7 +5,7 @@ import pywintypes
 import win32cred
 
 PREFIXE = "Loupiot/"  # remplacé à la fabrication de la version partagée
-COMPTES = ("mails", "agenda", "tele", "samsung", "govee", "hue", "wiz", "alexa", "google", "nvidia")
+COMPTES = ("mails", "agenda", "tele", "samsung", "govee", "hue", "wiz", "alexa", "google", "secours", "nvidia")
 
 
 def lire(nom):

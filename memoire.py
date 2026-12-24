@@ -13,7 +13,7 @@ CE_QUI_PART = ("Ce qui part : ce que tu me dis, le son chez Google, mes phrases 
                "Avec l'heure, l'application ouverte, nos derniers échanges, tes démarches, tes rendez-vous et ce que je retiens de toi. "
                "Ce qui reste ici : ton écran, tes fichiers, les messages que je lis pour toi et ce que tu dis sans m'appeler. Pour tout garder ici, dis « mode privé ».")
 CE_QUI_PART_SANS_CLAUDE = ("Ce qui part : le son de ce que tu me dis, chez Google, et les phrases que je prononce, chez Microsoft. "
-                           "Je réfléchis sur ce PC : ma mémoire, tes fichiers et ton écran y restent. Si tu refuses, tout reste ici, et je t'entends un peu moins bien.")
+                           "Je réfléchis sur ce PC, sauf pendant un jeu si tu as branché le secours en ligne : ma mémoire, tes fichiers et ton écran y restent. Si tu refuses, tout reste ici, et je t'entends un peu moins bien.")
 SUR_CE_PC = ", sur ce PC"  # suffixe d'un échange qui ne doit jamais partir chez Claude
 MONTRER = "JARVIS-Untel-montrer"  # signal « montre ta fenêtre », envoyé par lanceur.pyw
 TEMOIN = "JARVIS-Untel"  # objet Windows qui existe tant que JARVIS tourne
@@ -193,12 +193,16 @@ def regler(cle, valeur):
     executer("INSERT OR REPLACE INTO reglages(cle,valeur) VALUES (?,?)", cle, valeur)
 
 
+def moment(maintenant):
+    return f"{local.date_locale(maintenant)}, {maintenant:%H h %M}"
+
+
 def contexte(maintenant):
     """Ce que JARVIS sait du moment et d'Untel, prêt pour jugement.situation."""
     def decrire(ligne, avec_genre):
         numero, genre, texte, echeance = ligne
         return ", ".join(filter(None, [f"n° {numero}", genre if avec_genre else "", echeance and quand(echeance, maintenant)])) + f" : {texte}"
-    return {"moment": f"{local.date_locale(maintenant)}, {maintenant:%H h %M}",
+    return {"moment": moment(maintenant),
             "agenda": [decrire(l, False) for l in rendez_vous(maintenant)[:10]],
             "demarches": [decrire(l, True) for l in actifs("démarche", "rappel", "réveil", "tâche")[:25]],
             # shortcut: les 60 derniers souvenirs, passer à une recherche par sens au-delà
@@ -229,7 +233,7 @@ def commander(ordre, maintenant=None):
         return terminer(fini[1])
     modes = {"mode calme": ("humour", "non", "Mode calme. Je range l'humour."), "mode normal": ("humour", "oui", "Mode normal. L'humour revient, tu l'auras voulu."),
              "mode prive": ("prive", "oui", "Mode privé. Plus rien ne part sur Internet : images, vidéos et recherches s'arrêtent aussi." if PARTAGE else "Mode privé. Ni Claude, ni Google, ni voix en ligne : tout reste sur ce PC, et je comprends moins bien."),
-             "mode connecte": ("prive", "non", "Mode connecté. " + ("Je peux chercher sur Internet. Ta voix et tes phrases restent sur ce PC." if PARTAGE else ce_qui_part()))}
+             "mode connecte": ("prive", "non", "Mode connecté. " + ("Je peux chercher sur Internet. Ta voix reste sur ce PC. Tes phrases aussi, sauf pendant un jeu si tu as branché le secours en ligne." if PARTAGE else ce_qui_part()))}
     if cmd in modes:
         cle, valeur, phrase = modes[cmd]
         regler(cle, valeur)

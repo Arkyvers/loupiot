@@ -4,7 +4,7 @@ import mss, numpy as np
 from rapidocr_onnxruntime import RapidOCR
 import pygame, pyautogui, pyperclip, pygetwindow as gw, speech_recognition as sr
 import ctypes, ctypes.wintypes, psutil, sys, win32api, win32event, win32gui, win32process, winerror
-import agenda, cerveau, coffre, contenus, controle, ilot, initiative, jugement, led, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, sauvegarde, son as son_windows, tele, veille, voix, vue
+import agenda, cerveau, coffre, contenus, controle, ilot, initiative, jugement, led, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, secours, sauvegarde, son as son_windows, tele, veille, voix, vue
 from accord import Accord, est_oui, executer_code
 from affichage import Affichage
 from Workspace.assistant_local import normaliser
@@ -501,6 +501,12 @@ def brancher_mails():
                            "Pour les autres messageries, celui qu'elles donnent pour IMAP. Tu peux l'annuler chez elles à tout moment.", autre="Ton adresse mail", quoi="Mot de passe d'application", lien=mails.PAGE_GOOGLE)
     return mails.brancher(*recu) if recu else "D'accord, on verra les mails plus tard."
 
+def brancher_secours():
+    recu = demander_secret("Répondre pendant tes jeux", "Un jeu prend toute la carte graphique : je réfléchis alors en ligne, chez Cloudflare, avec ton compte gratuit. Partent là-bas ce que tu me demandes, ton prénom et nos trois derniers échanges en ligne. "
+                           "Ta mémoire, ton agenda, tes mails et ton écran restent ici.\n\n1. Ouvre la page et crée ton compte.\n2. Clique sur « Use REST API », puis « Create a Workers AI API Token ».\n3. Copie ici l'identifiant (Account ID) et le jeton.",
+                           autre="Account ID", quoi="Jeton (API Token)", lien=secours.PAGE)
+    return secours.brancher(*recu) if recu else "D'accord, on verra le secours plus tard."
+
 def _etapes_du_branchement(titre, texte):
     cartes.montrer({"id": "comptes", "forme": "texte", "titre": titre, "texte": texte})
 
@@ -526,12 +532,13 @@ def brancher_enceinte(nom):
     coffre.garder(nom, "oui")
     return f"C'est fait. Dis-moi par exemple « allume la lumière » : je le demanderai à voix haute à {maison.ENCEINTES[nom].removeprefix('OK ')}."
 
-BRANCHER = {"mails": brancher_mails, "agenda": brancher_agenda, "tele": brancher_tele, "samsung": lambda: brancher_tele("Samsung", maison.brancher_samsung), "govee": brancher_led, "hue": brancher_hue,
+BRANCHER = {"mails": brancher_mails, "secours": brancher_secours, "agenda": brancher_agenda, "tele": brancher_tele, "samsung": lambda: brancher_tele("Samsung", maison.brancher_samsung), "govee": brancher_led, "hue": brancher_hue,
             "wiz": brancher_wiz, "alexa": lambda: brancher_enceinte("alexa"), "google": lambda: brancher_enceinte("google")}
 A_L_ESSAI = "« À l'essai » : fait d'après la documentation de la marque, pas encore essayé sur un vrai appareil."
 ECRANS = {  # un écran : son titre, ses lignes (un compte ou un autre écran, son nom, son détail), et une note
     "comptes": ("Mes comptes", (("mails", "Mails", "Gmail, Yahoo, Orange… lecture seule"), ("agenda", "Google Agenda", "lecture seule"),
-                                ("ma tele", "Ma télé", "LG, Samsung, Sony, Philips…"), ("mes lumieres", "Mes lumières", "Hue, WiZ, Govee, IKEA…")),
+                                ("ma tele", "Ma télé", "LG, Samsung, Sony, Philips…"), ("mes lumieres", "Mes lumières", "Hue, WiZ, Govee, IKEA…"),
+                                ("secours", "Secours en ligne", "pour répondre pendant tes jeux · à l'essai")),
                 "Tes accès restent dans le coffre de ta session Windows, jamais dans un fichier. Débrancher les efface d'ici."),
     "ma tele": ("Quelle est ta télé ?", (("tele", "LG", "elle te demandera ton accord"), ("samsung", "Samsung", "elle te demandera ton accord · à l'essai"),
                                          ("mon enceinte", "Une autre marque", "Sony, Philips, TCL, Hisense… par Alexa ou Google")), A_L_ESSAI),
@@ -542,7 +549,7 @@ ECRANS = {  # un écran : son titre, ses lignes (un compte ou un autre écran, s
 NOMS_COMPTES = {nom: titre for _, lignes, _ in ECRANS.values() for nom, titre, _ in lignes}
 # « Branche ma télé », « comment je connecte mes lumières ? », « connecte mes ampoules Philips Hue »
 DEMANDE_BRANCHER = re.compile(r"(?:comment |je (?:veux|voudrais|peux) |(?:je |on |faire |fait )(?:pour )?)*(?:branche|connecte|relie)r? (?:la |ma |mon |les |mes |le |l')?(.+)")
-GENRES_BRANCHER = {"mails": r"(?:boite )?(?:e )?mails?\b|messagerie|gmail", "agenda": r"(?:google )?agenda|calendrier", "ma tele": r"tele(?:vision)?s?\b|tv\b", "mes lumieres": r"(?:leds?|lumieres?|lampes?|ampoules?|eclairage)\b", "mon enceinte": r"enceinte", "comptes": r"(?:comptes?|appareils?|maison)\b"}
+GENRES_BRANCHER = {"secours": r"(?:cerveau de )?secours\b", "mails": r"(?:boite )?(?:e )?mails?\b|messagerie|gmail", "agenda": r"(?:google )?agenda|calendrier", "ma tele": r"tele(?:vision)?s?\b|tv\b", "mes lumieres": r"(?:leds?|lumieres?|lampes?|ampoules?|eclairage)\b", "mon enceinte": r"enceinte", "comptes": r"(?:comptes?|appareils?|maison)\b"}
 MARQUES_BRANCHER = {r"lg": "tele", r"samsung": "samsung", r"(?:philips )?hue": "hue", r"wiz": "wiz", r"govee": "govee", r"alexa|echo": "alexa", r"google (?:home|nest)": "google"}
 
 def branches(nom, titre=""):
@@ -784,14 +791,19 @@ def comprendre(ordre, source):
             print("Cerveau en ligne indisponible :", type(e).__name__, e)
     if jugement.secours(ordre) or source == "Suite" and not parole.endswith("?"):
         return None  # en cas de danger, la phrase écrite en dur ; sans son nom ni question posée, le modèle local confondrait avec la télé
+    prive = source == "Courrier" or memoire.SECRET.search(ordre)
+    leger = None if prive else jugement.situation(ordre, {"moment": memoire.moment(datetime.now()), "echanges": [ligne for q, r in secours.echanges for ligne in (("Untel", q), ("JARVIS", r))]})
     try:
-        return cerveau.sur_place(texte, ordre)
+        return cerveau.sur_place(texte, ordre, leger)
     except (RuntimeError, ValueError) as e:
         print("Modèle local :", e)
         return None
 
 def traiter_sans_claude(ordre, a_voix_haute):
     """En cas de danger, une phrase sûre. Sinon l'ancien tri du modèle local."""
+    if not jugement.secours(ordre) and initiative.presence()[1]:  # inutile d'attendre encore un modèle qui n'a pas la place de répondre
+        repondre("Ton jeu occupe toute la carte graphique, je n'arrive pas à réfléchir. " + ("Le secours en ligne ne répond pas non plus." if secours.pret() else "Dis « mes comptes » pour brancher le secours en ligne, gratuit."), ordre, a_voix_haute)
+        return
     reponse = jugement.secours(ordre) or charger_skills().trier(ordre, premier_plan, accord.demander)
     if not reponse and re.search(r"\b(?:" + "|".join(MOTS_CRITIQUES) + ")", ordre.lower()):
         en_fond(coder, ordre, a_voix_haute=a_voix_haute, local=True)

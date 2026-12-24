@@ -64,8 +64,9 @@ Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Com
 | **Une autre marque** (Sony, Philips, TCL, IKEA, Tapo, Smart Life, Calex…) | Si elle obéit déjà à une enceinte Alexa ou Google : Loupiot parle à l'enceinte à voix haute, « Alexa, allume la lumière ». Il faut qu'elle entende ton PC |
 | **Mails** | Gmail, Yahoo, iCloud, Orange, Free, SFR et La Poste. Pour Gmail, il faut la validation en deux étapes et un [mot de passe d'application](https://support.google.com/accounts/answer/185833). Il ouvre toute ta boîte : Loupiot ne s'en sert que pour lire, et tu peux l'annuler chez Google à tout moment |
 | **Google Agenda** | L'adresse secrète de ton agenda, en lecture seule. La carte t'explique où la trouver |
+| **Secours en ligne** | Pour répondre pendant un jeu, qui prend toute la carte graphique. Facultatif, avec ton propre compte [Cloudflare](https://dash.cloudflare.com/?to=/:account/ai/workers-ai) gratuit : « Use REST API », puis « Create a Workers AI API Token ». La part gratuite devrait couvrir une centaine de réponses par jour ; au-delà, il s'arrête jusqu'au lendemain |
 
-**Essayé pour de vrai :** télé LG et lumières Govee. **À l'essai :** Samsung, Philips Hue, WiZ et les enceintes suivent leur documentation, mais personne ne les a encore essayées. [Dis-nous](../../issues) si ça marche chez toi.
+**Essayé pour de vrai :** télé LG et lumières Govee. **À l'essai :** Samsung, Philips Hue, WiZ, les enceintes et le secours en ligne suivent leur documentation, mais personne ne les a encore essayées. [Dis-nous](../../issues) si ça marche chez toi.
 
 **Pas encore :** Outlook et Hotmail.
 
@@ -74,6 +75,7 @@ Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Com
 ## Ta vie privée
 
 - **Restent sur ton PC :** ta voix, tes phrases, ta mémoire, tes fichiers, ton écran et le contenu de tes mails.
+- **Si tu branches le secours en ligne**, et seulement quand la carte graphique est prise : ta demande, ton prénom et vos trois derniers échanges en ligne vont chez Cloudflare, qui [dit ne pas les garder ni s'en servir pour l'entraînement](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
 - **Passent par Internet :** la météo (la position approchée de ta ville, chez Open-Meteo, qui garde ses journaux techniques 90 jours), les mots que tu lui fais chercher, les images, les nouvelles, les fiches de service-public.gouv.fr, les comptes que tu branches, tes lumières et la recherche de mises à jour.
 - **« Mode privé »** coupe tout cela.
 - **Il demande** avant d'envoyer un message, d'effacer un souvenir ou d'éteindre le PC.

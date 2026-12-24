@@ -59,6 +59,7 @@ MES COMPTES
   Résume le mail de la CAF       Le résumé est fait sur ce PC
   Pour Gmail                     La validation en deux étapes, puis un mot de passe d'application
   Outlook et Hotmail             Pas encore possible
+  Branche le secours en ligne    Il répond pendant tes jeux, avec un compte Cloudflare gratuit
 
 CE QU'IL TE MONTRE
   « Montre-moi comment changer un pneu »      Des étapes à cocher
