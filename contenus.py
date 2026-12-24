@@ -104,6 +104,9 @@ def preparer(action):
 
 def minuteur(ordre):
     """« Minuteur 10 minutes », compris sans Internet."""
-    m = re.fullmatch(r"(?:jarvis\W+)?(?:(?:mets |lance )?(?:un )?minuteur(?: de)?) (\w+) (secondes?|minutes?|heures?)", normaliser(ordre).strip(" .!?"))
+    m = re.fullmatch(r"(?:jarvis\W+)?(?:tu peux |peux tu )?(?:(?:me )?(?:me[ts]s?|mettre|lancer?|demarrer?|fais|faire)(?: moi)? )?(?:(?:un |le )?(?:minuteur|timer|chrono(?:metre)?|compte a rebours|compte)(?: (?:de|pour))? )?(\w+) (secondes?|sec|minutes?|min|heures?)(?: (?:de|au) (?:minuteur|timer|chrono))?(?: s'il (?:te|vous) plait| stp)?",
+                     normaliser(ordre).replace("-", " ").strip(" .!?"))
+    if m and not re.search(r"minuteur|timer|chrono|\bcompte\b", normaliser(ordre)):
+        return None
     secondes = m and nombre(m[1]) * {"s": 1, "m": 60, "h": 3600}[m[2][0]]
     return {"type": "montrer", "forme": "minuteur", "secondes": secondes} if secondes else None

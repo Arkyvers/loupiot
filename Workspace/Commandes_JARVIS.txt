@@ -1,6 +1,7 @@
 Loupiot   |   Guide des commandes pour Untel
 
 LUI PARLER
+  Avec tes mots                  Ce guide donne des exemples. « Tu peux baisser un peu la télé ? » marche aussi bien
   « Loupiot, … »                  Commence par son nom, puis parle normalement
   Quand il pose une question     Réponds directement, sans redire son nom
   Stop                           Il se tait, même en pleine phrase

@@ -33,7 +33,7 @@ A_L_ENCEINTE = {"allumer": "allume la télé", "eteindre": "éteins la télé", 
 PHRASES = (  # phrase exacte : ordre ; {0} reprend ce qui est entre parenthèses
     (r"allume la tele", "allumer"), (r"(?:eteins|coupe) la tele", "eteindre"), (r"(?:monte|augmente) (?:le son de )?la tele", "plus fort"),
     (r"(?:baisse|diminue) (?:le son de )?la tele", "moins fort"), (r"coupe le son de la tele", "muet"), (r"remets le son de la tele", "son"),
-    (r"(?:mets la tele en pause|pause la tele)", "pause"), (r"mets (?:le son de )?la tele a (\d+)", "volume {0}"),
+    (r"(?:mets la tele en pause|pause la tele)", "pause"), (r"relance la lecture sur la tele", "lecture"), (r"mets (?:le son de )?la tele a (\d+)", "volume {0}"),
     (r"(?:mets|passe) la tele sur (.+)", "{0}"), (r"(?:mets|lance|ouvre|passe) (.+) sur la tele", "{0}"))
 
 

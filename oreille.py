@@ -75,12 +75,14 @@ CONNUS = """t'es là|tu m'entends|allume les LED|allume LED|éteins les LED|éte
 allume la télé|éteins la télé|mets Netflix sur la télé|monte le son de la télé|baisse le son de la télé|coupe le son de la télé|monte le son|baisse le son|coupe le son|remets le son|mets de la musique|pause musique|musique suivante
 lis mes mails|mes mails|mes mails importants|mes rappels|mes démarches|mes rendez-vous|mon agenda|mes comptes|mes jeux Steam|quoi de neuf|les nouvelles|quel temps fait-il|quelle heure est-il|que sais-tu faire|tes commandes|répète
 enregistre ce qui vient de se passer|garde ce moment|fais un clip|clippe ça|filme ma partie|filme mon écran|arrête de filmer|arrête l'enregistrement|prends une capture d'écran|regarde mon écran
-ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|libère la carte graphique|tableau de bord""".replace("\n", "|").split("|")
+ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|libère la carte graphique|tableau de bord
+mets-toi à jour|mise à jour|cherche une mise à jour|les nouveautés|les actualités|montre mes comptes|branche mes comptes|gère mes comptes|ouvre le guide|ouvre la liste des commandes|le guide|montre le guide|ouvre le tableau de bord|ouvre gaming guard|comment va le PC|comment va mon PC
+libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi""".replace("\n", "|").split("|")
 SONS = [(re.compile(motif), son) for motif, son in (
     (r"\b(?:t'es|tes|est|es|et|ai|ait|aies?)\b", lambda m: "te" if m[0][0] == "t" else "e"), (r"['’ -]", " "), (r"ph", "f"), (r"th", "t"), (r"(?<![cs])h", ""), (r"e?aux?\b|e?au", "o"), (r"oi", "wa"), (r"ou", "U"), (r"qu|k|q|c(?=[aouUlr])|c\b", "k"), (r"c(?=[eiy])|ss|ç", "s"),
     (r"(?:ai|ei)(?=n|m)", "i"), (r"ai|ei", "e"), (r"gu(?=[ei])", "G"), (r"g(?=[eiy])", "j"), (r"(?:[ae][nm])(?![aeiouyUnm])", "A"), (r"(?:o[nm])(?![aeiouyUnm])", "O"), (r"(?:[iyu][nm])(?![aeiouyUnm])", "I"), (r"y", "i"),
     (r"(?:er|ez)\b", "e"), (r"(?<=\w\w)[sxtpdz]+\b(?<!led)(?<!net)", ""), (r"(?<=\w[^aeiouAIOU ])es?\b|(?<=\w[iUu])e\b", ""), (r"(.)\1+", r"\1"), (r" ", ""))]
-POLITESSE = re.compile(r"^(?:(?:est[ -]ce que |dis[ -]moi )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|vas[ -]y|bon|alors|euh|ok|allez),? )+|,? (?:s'il te pla[iî]t|stp|merci)$", re.I)
+POLITESSE = re.compile(r"^(?:(?:est[ -]ce que |dis[ -]moi )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|vas[ -]y|bon|alors|euh|ok|allez),? )+|,? (?:s'il (?:te|vous) pla[iî]t|stp|merci)$", re.I)
 
 
 def cle(texte):
@@ -102,10 +104,12 @@ def rapprocher(ordre):
         return ordre
     entendu = cle(nu)
     if entendu in CLES:
-        return ordre if normaliser(CLES[entendu]) == normaliser(nu) else CLES[entendu]
+        return ordre if normaliser(CLES[entendu]) == normaliser(ordre).strip(PONCTUATION) else CLES[entendu]
     proches = sorted(((difflib.SequenceMatcher(None, entendu, k).ratio(), k) for k in CLES), reverse=True)[:2]
     if len(entendu) >= 7 and proches[0][0] >= .88 and proches[0][0] - proches[1][0] >= .04:
-        return CLES[proches[0][1]]
+        voulu = CLES[proches[0][1]]
+        if not {"ta", "ton"} & set(voulu.split()) - set(nu.lower().split()):  # « ferme la fenêtre » ne parle pas de la sienne
+            return voulu
     return ordre
 
 

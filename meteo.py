@@ -12,7 +12,7 @@ from Workspace.assistant_local import normaliser
 SOURCE = "Météo : Open-Meteo.com, lieux : GeoNames"
 JOURS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 CIEL = ((0, "grand soleil"), (2, "quelques nuages"), (3, "ciel couvert"), (48, "brouillard"), (57, "bruine"), (67, "pluie"), (77, "neige"), (82, "averses"), (86, "averses de neige"), (99, "orages"))
-DEMANDE = re.compile(r"\bmeteo\b|\bquel temps (?:fait|fera|va)|\b(?:va|fait)[ -](?:t[ -]il |il )?(?:pleuvoir|neiger|beau|froid|chaud)\b|\bil (?:va|fait) (?:pleuvoir|neiger|beau|froid|chaud)\b|\b(?:un|mon) parapluie\b")
+DEMANDE = re.compile(r"\bmeteo\b|\b(?:quel temps|quel temps il|combien il) (?:fait|fera|va)|\bil (?:fait|fera|va faire) (?:quel temps|combien (?:dehors|demain))|\b(?:il |est ce qu'il )?(?:pleut|neige)\b(?! dans)|\bquoi comme temps\b|\bquel temps on a\b|\bil va faire (?:froid|chaud|beau)|\bva t[ -]il faire (?:beau|froid|chaud)|\b(?:va|fait)[ -](?:t[ -]il |il )?(?:pleuvoir|neiger|beau|froid|chaud)\b|\bil (?:va|fait) (?:pleuvoir|neiger|beau|froid|chaud)\b|\b(?:un|mon) parapluie\b")
 VILLE = re.compile(r"(?:(?:j['’]habite|je vis) (?:à|a)|ma ville(?: est| c['’]est)(?: à)?) ([^\W\d_][\w' -]{1,40})", re.I)
 _recu = {}  # (latitude, longitude) : (moment, prévisions)
 

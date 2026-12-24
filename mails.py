@@ -59,7 +59,7 @@ Jamais une publicité, une lettre d'information, un réseau social ni un changem
 NUMEROS = {"type": "object", "properties": {"numeros": {"type": "array", "items": {"type": "integer"}}}, "required": ["numeros"]}
 MAIL = r"(?:e ?mails?|mails?|courriels?|boite (?:mails?|e ?mails?|de reception))"
 AUTRE_CHOSE = re.compile(r"\b(?:ecri|envoi|envoy|repon|redig|supprim|effac|branch|connect|debranch|deconnect)\w*|\badresse\b|mot de passe")
-DEMANDE = re.compile(rf"\b(?:lis|lit|lire|lises|resum|recuper|montr|regard|verifi|consult|voir|relev|donne)\w*|\bai je\b|est ce que j'ai|^(?:j'ai (?:recu |eu )?(?:des |de )|mes |les |des )(?:derniers |nouveaux )?{MAIL}(?: non lus?| du jour| de la semaine)?$")
+DEMANDE = re.compile(rf"\b(?:lis|lit|lire|lises|resum|recuper|montr|regard|verifi|consult|check|voir|relev|donne)\w*|\bai je\b|est ce que j'ai|^(?:j'ai (?:recu |eu )?(?:des |de )|mes |les |des )(?:derniers |nouveaux )?{MAIL}(?: non lus?| du jour| de la semaine)?$")
 
 
 def _texte(message):

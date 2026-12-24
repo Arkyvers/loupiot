@@ -4,7 +4,7 @@ import mss, numpy as np
 from rapidocr_onnxruntime import RapidOCR
 import pygame, pyautogui, pyperclip, pygetwindow as gw, speech_recognition as sr
 import ctypes, ctypes.wintypes, psutil, sys, win32api, win32event, win32gui, win32process, winerror
-import agenda, cerveau, coffre, contenus, controle, ilot, initiative, jugement, led, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, secours, sauvegarde, son as son_windows, tele, veille, voix, vue
+import agenda, cerveau, coffre, contenus, controle, ilot, initiative, jugement, led, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, secours, sauvegarde, son as son_windows, tele, tournures, veille, voix, vue
 from accord import Accord, est_oui, executer_code
 from affichage import Affichage
 from Workspace.assistant_local import normaliser
@@ -348,8 +348,6 @@ def entendre(ecoute, son, debut):
     if doute and appele:
         ordre = oreille.retirer_nom(ordre)
     ordre = oreille.corriger(ordre)
-    if appele:
-        ordre = oreille.rapprocher(ordre)
     interrompre()
     if appele and not ordre:
         parler("Oui ?")
@@ -1024,6 +1022,8 @@ def quotidien(mot, ordre):
         return "Voilà de quoi commencer. Parle-moi normalement, je m'adapte."
     if re.fullmatch(r"(?:(?:he|hey|eh|ho|alors|dis),? )*(?:est ce que )?(?:tu es|t'es|tu m'entends|tu m'ecoutes|allo|you ?hou|y a quelqu'un)(?: (?:toujours |encore |bien )?la)?", mot) and mot not in ("tu es", "t'es"):
         return "Oui, je suis là."
+    if re.fullmatch(r"s'il (?:te|vous) plait", mot):
+        return "Oui ?"
     if mot in ("aide", "tes commandes", "ouvre le guide", "ouvre la liste des commandes", "le guide", "montre le guide"):
         cartes.montrer({"id": "guide", "forme": "guide", "titre": "Ce que tu peux me dire", "sections": guide()})
         return "Voilà tout ce que tu peux me dire."
@@ -1084,6 +1084,8 @@ def thread_cerveau():
             ordre = ordre[nom[1]:].strip(" ,.!?:;-")  # « Nova, monte le son » écrit au clavier
         log_ui(f"Untel ({source_msg})", ordre)
         ordre = INSISTE.sub("", ordre)
+        if source_msg != "Suite" and not ordres.question_posee():  # sans son nom, ce peut être la télé ; après une question, c'est peut-être un message à recopier
+            ordre = oreille.rapprocher(tournures.reformuler(ordre))
         mot = normaliser(ordre).replace("-", " ").strip(" .!?")
         if re.search(r"\b(?:merci|bravo|bien joue|je t'aime|je t'adore|t'es le meilleur)\b", mot):
             ilot.reagir("amour", 3)
