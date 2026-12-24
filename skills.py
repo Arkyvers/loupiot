@@ -1,6 +1,6 @@
 from datetime import datetime
 import os, re, glob, time, json, difflib, urllib.request, subprocess, pyautogui, pyperclip
-import cerveau, coffre, led, machine, memoire, profil, son, tele
+import cerveau, coffre, led, machine, memoire, profil, son, tele, video
 from Workspace.assistant_local import normaliser
 
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -375,6 +375,8 @@ def agir(action, premier_plan, accord):
         return machine.web(texte, action.get("site"))
     if nature == "pc":
         return machine.alimentation(texte, accord, action.get("delai") or 0)
+    if nature == "filmer":
+        return video.commander(texte if texte in ("garder", "debut", "fin") else "garder", accord)
     if nature == "capture":
         return machine.capture()
     if nature == "musique":

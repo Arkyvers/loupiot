@@ -20,7 +20,9 @@ PONCTUATION = " ,.!?:;-"
 SUITE = r"(?=(?:la|le|les|une?|de la|du|des|en|moi)\b|l['’])"
 PAREILS = ((rf"(?:mais|met|m['’]est|main?) {SUITE}(?!.*\b(?:est|sont|était|a|ont|marche|fonctionne)\b)", "mets "), (r"(?:mais|met|m['’]est) (?=\S+(?: \S+)? sur (?:la|ma) (?:télé|tv))", "mets "),
            (r"(?:lits?|lie?) (?=(?:mes|mon|ma|moi|le|la|les)\b|l['’])", "lis "), (rf"(?:éteint|étain) {SUITE}", "éteins "), (rf"prend {SUITE}", "prends "),
-           (r"(ouvre|lance) le blocs?[ -]?(?:notes?|nat|net|not)\b", r"\1 le bloc-notes"))
+           (r"(ouvre|lance) le blocs?[ -]?(?:notes?|nat|net|not)\b", r"\1 le bloc-notes"),
+           (r"t[ée]l[ée]\W*$", "t'es là"),  # dit seul, « télé » n'est pas un ordre : c'est « t'es là ? », cinq fois sur six
+           (rf"(?:étends?|étant) {SUITE}", "éteins "), (r"(?:lis )?mes (?:mes|mains?|mâles?|mêmes?|mets)\W*$", "lis mes mails"), (r"(?:on|en) registres? ", "enregistre "), (r"[ck]lipsa\W*$", "clippe ça"))
 
 
 def trouver_nom(texte):
@@ -65,6 +67,45 @@ class Oreille:
 def corriger(ordre):
     for motif, juste in PAREILS:
         ordre = re.sub("^" + motif, juste, ordre, flags=re.I)
+    return ordre
+
+
+# Ce qu'on lui dit le plus souvent. Un ordre mal écrit mais qui sonne pareil devient l'un d'eux : « thela » vaut « t'es là ». Rien ici n'efface, n'envoie ni n'éteint le PC.
+CONNUS = """t'es là|tu m'entends|allume les LED|allume LED|éteins les LED|éteins LED|allume la lumière|éteins la lumière|allume les lumières|éteins les lumières|mets les LED en mode film|mets les LED en bleu|mets les LED en rouge|mets les LED en vert|mets les LED en blanc
+allume la télé|éteins la télé|mets Netflix sur la télé|monte le son de la télé|baisse le son de la télé|coupe le son de la télé|monte le son|baisse le son|coupe le son|remets le son|mets de la musique|pause musique|musique suivante
+lis mes mails|mes mails|mes mails importants|mes rappels|mes démarches|mes rendez-vous|mon agenda|mes comptes|mes jeux Steam|quoi de neuf|les nouvelles|quel temps fait-il|quelle heure est-il|que sais-tu faire|tes commandes|répète
+enregistre ce qui vient de se passer|garde ce moment|fais un clip|clippe ça|filme ma partie|filme mon écran|arrête de filmer|arrête l'enregistrement|prends une capture d'écran|regarde mon écran
+ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|libère la carte graphique|tableau de bord""".replace("\n", "|").split("|")
+SONS = [(re.compile(motif), son) for motif, son in (
+    (r"\b(?:t'es|tes|est|es|et|ai|ait|aies?)\b", lambda m: "te" if m[0][0] == "t" else "e"), (r"['’ -]", " "), (r"ph", "f"), (r"th", "t"), (r"(?<![cs])h", ""), (r"e?aux?\b|e?au", "o"), (r"oi", "wa"), (r"ou", "U"), (r"qu|k|q|c(?=[aouUlr])|c\b", "k"), (r"c(?=[eiy])|ss|ç", "s"),
+    (r"(?:ai|ei)(?=n|m)", "i"), (r"ai|ei", "e"), (r"gu(?=[ei])", "G"), (r"g(?=[eiy])", "j"), (r"(?:[ae][nm])(?![aeiouyUnm])", "A"), (r"(?:o[nm])(?![aeiouyUnm])", "O"), (r"(?:[iyu][nm])(?![aeiouyUnm])", "I"), (r"y", "i"),
+    (r"(?:er|ez)\b", "e"), (r"(?<=\w\w)[sxtpdz]+\b(?<!led)(?<!net)", ""), (r"(?<=\w[^aeiouAIOU ])es?\b|(?<=\w[iUu])e\b", ""), (r"(.)\1+", r"\1"), (r" ", ""))]
+POLITESSE = re.compile(r"^(?:(?:est[ -]ce que |dis[ -]moi )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|vas[ -]y|bon|alors|euh|ok|allez),? )+|,? (?:s'il te pla[iî]t|stp|merci)$", re.I)
+
+
+def cle(texte):
+    """À quoi ressemble la phrase à l'oreille, sans son orthographe."""
+    son = normaliser(texte).strip(PONCTUATION)
+    for motif, remplace in SONS:
+        son = motif.sub(remplace, son)
+    return son
+
+
+CLES = {cle(phrase): phrase for phrase in reversed(CONNUS)}
+SENS = re.compile(r"\b(?:ne|pas|plus|jamais|sans|re?allume|j'\w+|je)\b|\bn'|\d", re.I)
+
+
+def rapprocher(ordre):
+    """La phrase connue qui sonne comme celle-ci, sinon la phrase telle quelle. Une négation ou un nombre ne sont jamais devinés."""
+    nu = POLITESSE.sub("", ordre.strip(PONCTUATION)).strip(PONCTUATION)
+    if not nu or SENS.search(nu):
+        return ordre
+    entendu = cle(nu)
+    if entendu in CLES:
+        return ordre if normaliser(CLES[entendu]) == normaliser(nu) else CLES[entendu]
+    proches = sorted(((difflib.SequenceMatcher(None, entendu, k).ratio(), k) for k in CLES), reverse=True)[:2]
+    if len(entendu) >= 7 and proches[0][0] >= .88 and proches[0][0] - proches[1][0] >= .04:
+        return CLES[proches[0][1]]
     return ordre
 
 

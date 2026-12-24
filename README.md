@@ -33,7 +33,7 @@ Dis son nom, puis parle-lui. Il s'appelle Loupiot, ou comme tu veux. Pour voir t
 - **Tes mails :** il lit les non lus et résume celui que tu veux, sans jamais répondre, effacer ni marquer comme lu.
 - **Ta journée :** le matin, tes rendez-vous et la météo. Il prévient une heure avant chaque rendez-vous.
 - **Montrer plutôt que dire :** images, étapes à cocher, comparatifs, minuteurs. Les vidéos s'ouvrent dans ton navigateur.
-- **Ton PC :** ouvrir un jeu, un logiciel ou un site, chercher sur Internet, régler le son, prendre une capture, expliquer ce qui est à l'écran, éteindre dans une demi-heure.
+- **Ton PC :** ouvrir un jeu, un logiciel ou un site, chercher sur Internet, régler le son, prendre une capture, filmer ton jeu ou garder ses dernières minutes (« garde ce moment », avec NVIDIA App ; par la Game Bar de Windows, c'est à l'essai), expliquer ce qui est à l'écran, éteindre dans une demi-heure.
 - **Discord :** il écrit un message, et te demande avant de l'envoyer.
 - **Ta maison :** ta télé et tes lumières. Tu choisis ta marque, il te montre les étapes.
 - **Ton calme :** « Ne me dérange pas pendant deux heures. » En appel, il écrit au lieu de parler.

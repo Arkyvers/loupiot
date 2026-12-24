@@ -7,6 +7,7 @@ import unicodedata
 import cerveau
 import dates
 import machine
+import video
 from Workspace.assistant_local import normaliser
 
 POLI = re.compile(r"(?:(?:est[ -]ce que )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|je veux que tu|je voudrais que tu|j'aimerais que tu|il faut que tu)|s'il te plait|vas[ -]y|allez|ok|bon|alors|euh|dis donc),? (?=\w)")
@@ -135,6 +136,8 @@ def comprendre(ordre, maintenant, seul=True):
         if motif.fullmatch(cmd):
             quand = dates.lire(cmd, maintenant)
             return _avis({"type": "pc", "texte": quoi, "delai": max(0, int((quand[0] - maintenant).total_seconds())) if quand and quand[1] else 0})
+    if quoi := video.comprendre(cmd):
+        return _avis({"type": "filmer", "texte": quoi})
     if CAPTURE.fullmatch(cmd):
         return _avis({"type": "capture", "texte": ""})
     if m := VOLUME.fullmatch(cmd):

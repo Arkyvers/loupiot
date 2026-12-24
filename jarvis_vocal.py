@@ -348,6 +348,8 @@ def entendre(ecoute, son, debut):
     if doute and appele:
         ordre = oreille.retirer_nom(ordre)
     ordre = oreille.corriger(ordre)
+    if appele:
+        ordre = oreille.rapprocher(ordre)
     interrompre()
     if appele and not ordre:
         parler("Oui ?")
@@ -1020,6 +1022,8 @@ def quotidien(mot, ordre):
     if re.fullmatch(r"(?:que|qu'est ce que tu) (?:sais|peux)(?: tu)? faire(?: pour moi)?|(?:tu sais|tu peux) faire quoi|a quoi tu sers", mot):
         cartes.montrer({"id": "capacites", "forme": "texte", "titre": "Ce que je sais faire", "texte": "\n".join(capacites())})
         return "Voilà de quoi commencer. Parle-moi normalement, je m'adapte."
+    if re.fullmatch(r"(?:(?:he|hey|eh|ho|alors|dis),? )*(?:est ce que )?(?:tu es|t'es|tu m'entends|tu m'ecoutes|allo|you ?hou|y a quelqu'un)(?: (?:toujours |encore |bien )?la)?", mot) and mot not in ("tu es", "t'es"):
+        return "Oui, je suis là."
     if mot in ("aide", "tes commandes", "ouvre le guide", "ouvre la liste des commandes", "le guide", "montre le guide"):
         cartes.montrer({"id": "guide", "forme": "guide", "titre": "Ce que tu peux me dire", "sections": guide()})
         return "Voilà tout ce que tu peux me dire."

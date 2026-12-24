@@ -44,7 +44,7 @@ Tes actions. Le programme les exécute lui-même et annonce le vrai résultat : 
 - tele {texte} : sa télé. texte vaut allumer, eteindre, plus fort, moins fort, volume 15, muet, son, pause, lecture, ou le nom d'une application ou d'une source (Netflix, HDMI 1).
 - led {texte} : ses lumières. texte vaut allumer, eteindre, film (elles suivent l'image, idéal pour un film ou un jeu), intensite 40, une couleur simple ou un code #RRGGBB.
 - web {texte, site} : ouvrir un site dans son navigateur (texte est son nom, site reste vide), ou y chercher quelque chose (site vaut internet, youtube, wikipedia ou maps).
-- pc {texte} : eteindre, redemarrer, veille ou verrouiller. Le programme demande son accord. capture : photographier l'écran. musique : lancer son lecteur. luminosite {texte} : plus, moins ou un nombre.
+- pc {texte} : eteindre, redemarrer, veille ou verrouiller. Le programme demande son accord. capture : photographier l'écran. filmer {texte} : son jeu en vidéo ; garder (ce qui vient de se passer), debut ou fin. musique : lancer son lecteur. luminosite {texte} : plus, moins ou un nombre.
 - mails {texte} : ses mails reçus, en lecture seule. texte est l'expéditeur s'il en nomme un, sinon vide.
 - meteo {texte, date} : la météo. texte est la ville s'il en nomme une, sinon vide.
 - regarder {texte} : ta question sur ce qui est affiché à l'écran.
@@ -77,7 +77,7 @@ Pour chacun, une ou deux phrases parlées, en français simple : ce que c'est, p
 Réponds uniquement avec cet objet JSON : {"texte": "ce que tu dis, 130 mots au plus", "articles": [numéros choisis]}"""
 
 ACTIONS = {"retenir", "demarche", "rendez_vous", "rappel", "tache", "terminer", "oublier", "message", "lire_messages",
-           "ouvrir", "volume", "tele", "led", "montrer", "affichage", "nommer", "piloter", "regarder", "verifier", "nouveautes", "meteo", "mails", "reveil", "web", "pc", "capture", "musique", "luminosite", "code"}
+           "ouvrir", "volume", "tele", "led", "montrer", "affichage", "nommer", "piloter", "regarder", "verifier", "nouveautes", "meteo", "mails", "reveil", "web", "pc", "capture", "filmer", "musique", "luminosite", "code"}
 
 # Sans Claude, le modèle local oublie ces numéros : ces phrases ne dépendent d'aucun modèle.
 SECOURS = [(re.compile(motif, re.I), phrase) for motif, phrase in (

@@ -75,6 +75,8 @@ TON PC
   Mets de la musique             Lance Spotify, Deezer, Apple Music ou Amazon Music
   Pause musique / Musique suivante
   Prends une capture d'écran     Rangée dans Images, Captures d'écran
+  Garde ce moment / Clippe ça    Les dernières minutes de ton jeu en vidéo, avec NVIDIA App
+  Filme ma partie                « Arrête de filmer » à la fin. Rangé dans Vidéos, NVIDIA
   Baisse la luminosité           Sur un ordinateur portable
   Verrouille la session / Mets le PC en veille
   Éteins le PC dans 30 minutes   Il demande avant. « Annule l'extinction » l'arrête
