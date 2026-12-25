@@ -62,6 +62,8 @@ Clique sur « Micro » dans sa fenêtre, dis « coupe ton micro » ou fais **Ctr
 
 Ses yeux et ses fenêtres font de petits bruits en bougeant : « coupe tes bruits » les enlève.
 
+Pendant un jeu ou un film en plein écran, il file par le haut de l'écran, et revient quand c'est fini.
+
 ## Le fermer
 
 Dis « au revoir » ou « ferme-toi ». Ou clique droit sur ses yeux, près de l'heure (souvent cachés sous la petite flèche), puis « Fermer ».

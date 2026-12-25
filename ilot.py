@@ -18,6 +18,7 @@ import win32process
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import bruits
+import jeux
 
 LARGEUR, HAUTEUR = 620, 72  # à 100 % ; tout suit ensuite le zoom choisi dans Windows
 ZOOM = max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
@@ -99,9 +100,11 @@ def reagir(humeur, duree=1.6, eveil=True, bruit=True):
         _bref = bref  # une manie ne l'empêche pas de s'endormir
 
 
-def bruyante(humeur):
-    """Elle ne fait jamais de bruit toute seule : ni pour ses manies, ni pour une demande venue du téléphone."""
+def bruyante(humeur, programme=""):
+    """Elle ne fait jamais de bruit toute seule : ni pour ses manies, ni pour une demande venue du téléphone. Un film commence : elle sort sur la pointe des pieds."""
     bref = _bref
+    if humeur in SCENES and ambiance(programme) == "film":
+        return False
     return bref[2] if bref and bref[0] == humeur else not _silence
 
 
@@ -157,6 +160,17 @@ def marche(e, debut, duree):
     return p * p * (3 - 2 * p)
 
 
+def elan(e, debut, duree):
+    """De 0 à 1, de plus en plus vite : ce qui jaillit ou qui tombe."""
+    return max(0.0, min(1.0, (e - debut) / duree)) ** 2
+
+
+def bondit(e, debut, duree):
+    """De 0 à 1 en dépassant un peu."""
+    p = max(0.0, min(1.0, (e - debut) / duree)) - 1
+    return p * p * (2.7 * p + 1.7) + 1
+
+
 SAUT, COUP, SECOUSSE, RAPPEL = math.pi / 7, .9, .95, 9.0  # secondes : un saut de joie, entre deux battements de cœur, entre deux alertes, avant de redemander
 BATTEMENTS = (.45, .45 + COUP, .45 + 2 * COUP)
 CHUTE = 1.1  # quand la larme touche le bas
@@ -179,9 +193,15 @@ TEMPS = {
     "reprend": ((0, "reprend", 1, 0, {"h": 80, "l": -90}),),
     "avale": ((.24, "avale", 1, 0, {"h": 150, "l": 260}),),
     "clin": ((.08, "clin", 1, 0, {}),),
+    "file": ((0, "surprise", 1, 0, {"h": 60}), (.6, "zip", 1, 0, {}), (1.04, "clin", 1, 0, {}), (1.34, "ploc", 1, 0, {})),
+    "file vite": ((.08, "zip", .6, 0, {}),),
+    "revient": ((1, "boing", 1, 0, {"h": -190, "l": 330}), (1.3, None, 0, 0, {"h": -80, "l": 120})),
     "eternue": ((.72, None, 0, 0, {"h": -160, "l": 320}),),
 }
 ANNEAUX = {"entend": ((0, .6),), "reprend": ((.05, .6),), "alerte": ((0, .5), (SECOUSSE, .5)), "bonjour": ((.6, .8),), "avale": ((.28, .4),), "amour": tuple((b, .6) for b in BATTEMENTS)}  # (début, durée) d'une onde de lumière
+POUFS = {"file": (.64, .5), "file vite": (.12, .4)}  # (début, durée) du petit nuage qu'elle laisse en partant
+SCENES = {"file": 1.5, "file vite": .55, "revient": 1.7}  # secondes
+CALMES = {"calme", "musique", "film", "concentre", "curieux", "dort", "fatigue"}  # rien de pressé à montrer
 
 
 def visage(humeur, e):
@@ -241,6 +261,18 @@ def visage(humeur, e):
         return f | dict(o=1.0 if e < .3 else .08, joie=.7 if e < .3 else 0, x=0, y=1), dict(by=2.5 * pic(e, .46, .12) - 46 * part, l=-58 * part, h=-12 * part)
     if humeur == "avale":  # elle regarde la carte revenir, puis l'avale
         return f | (dict(o=1.2, x=0, y=5, large=1.1) if e < .22 else dict(o=.1, joie=.6, x=0, y=1, large=1.2) if e < .46 else dict(x=0, joie=.5)), {}
+    if humeur == "file":  # « oh, un jeu ! » : un œil à gauche, un œil à droite, elle se tasse et jaillit hors de l'écran. Puis ses yeux dépassent, le temps d'un clin d'œil
+        tasse, jet = marche(e, .42, .16), elan(e, .6, .15)
+        if e < .8:
+            return f | dict(o=1.35 if e < .42 else .3, x=0, large=1.15), dict(x=-8 * pic(e, .19, .11) + 8 * pic(e, .36, .11), by=-4 * pic(e, .07, .08) + 4 * tasse - 72 * jet, l=30 * tasse - 80 * jet, h=-10 * tasse + 22 * jet)
+        return f | dict(o=1.05, x=0, y=8, clin=float(1.04 < e < 1.22), joie=.3), dict(by=-68 + 46 * bondit(e, .84, .2) - 46 * elan(e, 1.32, .13))
+    if humeur == "file vite":
+        tasse, jet = marche(e, 0, .09), elan(e, .08, .15)
+        return f | dict(o=.5, x=0), dict(by=3 * tasse - 71 * jet, l=18 * tasse - 62 * jet, h=-7 * tasse + 18 * jet)
+    if humeur == "revient":  # ses yeux dépassent du bord et vérifient que la voie est libre, puis elle saute et retombe sur ses pieds
+        sourit = e > 1.08
+        return f | dict(o=1.15, x=0, y=8 if e < .82 else 0, joie=float(sourit), joues=float(sourit), large=1.1), dict(
+            by=(-68 + 46 * bondit(e, .08, .24) - 9 * marche(e, .68, .14)) * (1 - elan(e, .84, .16)) - 8 * pic(e, 1.17, .13), x=-7 * pic(e, .42, .13) + 7 * pic(e, .62, .13), h=10 * pic(e, .94, .08), l=-14 * pic(e, .94, .08))
     return f | {"film": dict(o=1.2, y=3, large=1.1), "concentre": dict(o=.62, x=7 * s(e * 1.2), y=1.5, large=1.08), "montre": dict(o=1.05, y=5, large=1.08), "curieux": dict(o=1.12, y=-2, large=1.06),
                 "fatigue": dict(o=.42 + .12 * s(e * .8), y=2, joie=-.25), "reveil": dict(o=.1, x=0, y=3, large=1.15), "coup d'oeil": dict(x=9 if e % 1.5 < .75 else -9, o=1.1)}.get(humeur, {}), {}
 
@@ -250,11 +282,11 @@ def _sur_noir(couleur, force):
     return (*(int(c * max(0, min(1, force))) for c in couleur), 255)
 
 
-SANS_CLIGNER = {"dort", "reveil", "content", "amour", "bonjour", "au revoir", "avale", "clin", "baille", "s'étire", "eternue", "chantonne"}  # leurs paupières ont déjà à faire
+SANS_CLIGNER = {*SCENES, "dort", "reveil", "content", "amour", "bonjour", "au revoir", "avale", "clin", "baille", "s'étire", "eternue", "chantonne"}  # leurs paupières ont déjà à faire
 HALOS = {"entend": (90, 190, 255), "reprend": (90, 190, 255), "reflechit": (150, 130, 255), "travaille": (255, 180, 80), "parle": (90, 190, 255), "attend": (255, 190, 70), "content": (110, 235, 160),
-         "amour": (255, 120, 160), "alerte": (255, 110, 90), "musique": (225, 120, 255), "triste": (90, 120, 200), "bonjour": (150, 215, 255), "avale": (90, 190, 255), "au revoir": (150, 130, 255)}
-LARGEURS = {"entend": 154, "reflechit": 158, "travaille": 140, "musique": 168, "dort": 140, "amour": 146, "content": 146, "alerte": 140, "baille": 126, "muet": 136, "bonjour": 146}
-CENTREES = {"entend", "travaille", "baille", "bonjour"}  # rien à montrer à droite des yeux
+         "amour": (255, 120, 160), "alerte": (255, 110, 90), "musique": (225, 120, 255), "triste": (90, 120, 200), "bonjour": (150, 215, 255), "avale": (90, 190, 255), "au revoir": (150, 130, 255), "revient": (110, 235, 160)}
+LARGEURS = {"entend": 154, "reflechit": 158, "travaille": 140, "musique": 168, "dort": 140, "amour": 146, "content": 146, "alerte": 140, "baille": 126, "muet": 136, "bonjour": 146, "revient": 140}
+CENTREES = {"revient", "entend", "travaille", "baille", "bonjour"}  # rien à montrer à droite des yeux
 
 
 class Dessin:
@@ -283,6 +315,8 @@ class Dessin:
             elif humeur not in SANS_CLIGNER and self.humeur not in SANS_CLIGNER:
                 self.cligne = t  # on cligne en changeant d'idée
             self.humeur, self.depuis, self.vu = humeur, t, -1.0
+            if humeur == "revient":
+                self.v["voile"] = 1.0  # elle est encore derrière le bord de l'écran
         e = t - self.depuis
         pose, geste = visage(humeur or "calme", e)
         for cle in {*geste, *self.geste} if self.vu < 0 else ():  # le geste d'avant s'arrête net : le ressort en rattrape le reste
@@ -383,20 +417,22 @@ class Dessin:
         halo = HALOS.get(humeur)
         largeur = min(LARGEUR - 30, 118 + self.police.getlength(self.ecrit) / TRAIT) if texte else LARGEURS.get(humeur, 116)
         gonfle = niveau if humeur == "parle" else 0
-        self.vers(dt, l=largeur + 7 * gonfle, h=(44 if texte else 42 if humeur in HALOS else 34) + 3 * gonfle, bx=0, by=0, texte=1 if texte else 0, voile=voile, halo=(.75 + .25 * math.sin(t * 4)) if halo else 0,
+        self.vers(dt, l=largeur + 7 * gonfle, h=(44 if texte else 42 if humeur in HALOS else 34) + 3 * gonfle, bx=0, by=-62 if humeur is None else 0, texte=1 if texte else 0, voile=voile, halo=(.75 + .25 * math.sin(t * 4)) if halo else 0,
                   **dict(zip("rgb", halo or [self.v[c] for c in "rgb"])), **{c: f[c] for c in ("o", "joie", "clin", "large", "joues", "coeur")}, x=f["x"] if f["x"] is not None else 6 * souris, y=f["y"] + (3 * bas if f["x"] is None else 0))
         v, s = {**self.v}, TRAIT
         for cle, plus in self.geste.items():
             v[cle] += plus
         anime = t if humeur in ("reflechit", "musique", "parle", "dort", "content", "amour") or humeur == "triste" and e < CHUTE + .4 else 0
         anneau = next(((e - debut) / duree for debut, duree in ANNEAUX.get(humeur, ()) if debut <= e < debut + duree), 0)
-        anime = anime or anneau and t
+        debut, duree = POUFS.get(humeur, (0, 0))
+        pouf = (e - debut) / duree if duree and debut < e < debut + duree else 0
+        anime = anime or (anneau or pouf) and t
         etat = (humeur, anime, self.ecrit if texte else "", *(round(v[c] * n) for c, n in (("l", 3), ("h", 3), ("o", 40), ("x", 5), ("y", 5), ("bx", 5), ("by", 5), ("texte", 60), ("voile", 60), ("halo", 40), ("joie", 40), ("clin", 40), ("large", 40), ("joues", 30), ("coeur", 40))))
         if etat == self.dernier:
             return None
         self.dernier = etat
         l, h = min(LARGEUR - 28, max(30, v["l"])) * s, min(HAUTEUR - 26, max(20, v["h"])) * s
-        utile = min(LARGEUR, int(l / s) // 2 * 2 + (64 if anneau else 44))  # on ne dessine que la partie visible
+        utile = min(LARGEUR, int(l / s) // 2 * 2 + (64 if anneau else 150 if pouf else 44))  # on ne dessine que la partie visible
         im = Image.new("CMYK", (utile * s, HAUTEUR * s))  # quatre couches quelconques : tout est opaque ou vide, Pillow s'épargne ainsi deux conversions géantes par image
         d = ImageDraw.Draw(im)
         gauche, haut = (utile * s - l) / 2 + v["bx"] * s, (7 + v["by"]) * s
@@ -435,6 +471,16 @@ class Dessin:
             onde = Image.new("RGBA", net.size, (*(halo or (255, 255, 255)), 0))
             onde.putalpha(trace.filter(ImageFilter.GaussianBlur(1.3 * z)))
             net = Image.alpha_composite(onde, net)
+        if pouf:  # un nuage de dessin animé s'étale là où elle a poussé, derrière elle
+            loin, nuage = 1 - (1 - pouf) ** 3, Image.new("L", (net.width * 2, net.height * 2))
+            for x0, y0, r0 in ((6, 34, 8), (17, 36, 7), (27, 34, 5.5), (36, 37, 4), (13, 27, 5), (24, 28, 3.6)):
+                r = r0 * (.55 + .6 * loin) * (1 - pouf ** 2.2) * z * 2
+                for sens in (-1, 1):
+                    x, y = (net.width / 2 + sens * (x0 * (.7 + .3 * loin) + 17 * loin) * z) * 2, (y0 - 7 * pouf) * z * 2
+                    ImageDraw.Draw(nuage).ellipse((x - r, y - r, x + r, y + r), fill=int(235 * (1 - pouf) ** .7))
+            blanc = Image.new("RGBA", net.size, (236, 242, 252, 0))
+            blanc.putalpha(nuage.reduce(2))
+            net = Image.alpha_composite(blanc, net)
         if v["voile"] < .99:
             net.putalpha(net.getchannel("A").point(lambda a: int(a * max(0, v["voile"]))))
         entiere = Image.new("RGBA", TAILLE)
@@ -463,6 +509,25 @@ class Manies:
         if humeur == "calme" and t > self.prochaine:
             self.prochaine = t + random.uniform(12, 28)
             reagir(*random.choice(list(MANIES.items())), eveil=False)
+
+
+class Cachette:
+    """Devant un jeu ou un film en plein écran, elle file par le haut de l'écran ; elle en redescend quand il se ferme."""
+    def __init__(self, t):
+        self.cachee, self.plein, self.partie, self.grande, self.scene, self.fin = True, False, t, -1e9, None, 0.0
+
+    def suivre(self, humeur, plein, t):
+        """L'humeur à jouer. None seulement une fois qu'elle est vraiment partie."""
+        if humeur is None and not self.cachee:  # le grand jeu quand la partie commence ; vite quand elle vient seulement d'y parler, ou entre deux Alt + Tab
+            self.scene = "file" if plein and not self.plein and t - self.grande > 30 else "file vite"
+            self.cachee, self.partie, self.fin = True, t, t + SCENES[self.scene]
+            if self.scene == "file":
+                self.grande = t
+        elif humeur is not None and self.cachee:
+            self.scene = "revient" if t - self.partie > 20 else None
+            self.cachee, self.fin = False, t + SCENES["revient"]
+        self.plein = plein
+        return self.scene if self.scene and t < self.fin and (humeur is None or humeur in CALMES) else humeur
 
 
 class _Entete(ctypes.Structure):
@@ -500,19 +565,17 @@ def _devant():
     """(programme et titre de la fenêtre active, plein écran). Rien n'est gardé ni envoyé."""
     try:
         f = win32gui.GetForegroundWindow()
-        etat = ctypes.c_int()
-        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(etat))
-        return f"{psutil.Process(win32process.GetWindowThreadProcessId(f)[1]).name()} {win32gui.GetWindowText(f)}", etat.value in (2, 3, 4)
+        return f"{psutil.Process(win32process.GetWindowThreadProcessId(f)[1]).name()} {win32gui.GetWindowText(f)}", jeux.plein_ecran(principal=True)
     except (psutil.Error, win32gui.error, ValueError):
         return "", False
 
 
-VIFS = {"entend", "content", "amour", "alerte", "montre", "tourni", "attend", "bonjour", "au revoir", "avale", "clin", "eternue", "muet", "reprend"}  # brefs : à pleine vitesse. Ce qui dure (musique, réflexion) reste à 60 images
+VIFS = {*SCENES, "entend", "content", "amour", "alerte", "montre", "tourni", "attend", "bonjour", "au revoir", "avale", "clin", "eternue", "muet", "reprend"}  # brefs : à pleine vitesse. Ce qui dure (musique, réflexion) reste à 60 images
 
 
 def animer(fin=None):
     """Boucle de l'île, à lancer dans son propre fil."""
-    fenetre, dessin, manies = _Fenetre(), Dessin(), Manies(time.monotonic())
+    fenetre, dessin, manies, cachette = _Fenetre(), Dessin(), Manies(time.monotonic()), Cachette(time.monotonic())
     programme, plein, vu, avant, devant = "", False, 0.0, time.monotonic(), 0.0
     image_s = 1 / max(60, min(144, win32print.GetDeviceCaps(fenetre.ecran, 116)))  # la vitesse de l'écran (VREFRESH)
     while not fin or time.monotonic() < fin:
@@ -528,11 +591,12 @@ def animer(fin=None):
         except win32gui.error:  # écran verrouillé
             sx, sy = 0, 999
         manies.suivre(humeur, t, sx)
+        humeur = cachette.suivre(humeur, plein, t)
         ecart, sy = (sx - fenetre.x - TAILLE[0] / 2) / ZOOM, sy / ZOOM
         dessous = sy < 56 and abs(ecart) < dessin.v["l"] / 2 + 14
         image = dessin.image(humeur, texte, t, min(.05, t - avant), max(-1, min(1, ecart / 700)), 0 if humeur is None else .15 if dessous else 1, niveau(t), max(0, min(1, sy / 900)))
         avant = t
-        if dessin.bruits and bruyante(humeur):
+        if dessin.bruits and bruyante(humeur, programme):
             for bruit in dessin.bruits:
                 bruits.jouer(*bruit)
         if image:

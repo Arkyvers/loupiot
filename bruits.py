@@ -167,6 +167,18 @@ def _tourni():
     return np.sqrt(2) * np.stack([np.cos(angle) * son, np.sin(angle) * son], 1)
 
 
+def _coulisse():
+    """Une flûte à coulisse : elle jaillit, la note file avec elle (même élan que son saut)."""
+    t = _temps(.2)
+    return _onde(330 * (1750 / 330) ** np.clip(t / .16, 0, 1) ** 2, t, ((1, 1), (2, .1), (3, .16))) * np.sin(np.pi * np.clip(t / .19, 0, 1)) ** .6
+
+
+def _ressort():
+    """Elle retombe sur ses pieds et rebondit : une note qui tremble de moins en moins."""
+    t = _temps(.6)
+    return _onde(185 * (1 + .38 * np.exp(-5.5 * t) * np.sin(TOUR * 9 * t)), t, ((1, 1), (2, .55), (3, .3), (4, .16), (5, .08))) * _enveloppe(t, .004, .13)
+
+
 def _coeur():
     """Un battement : deux coups sourds, le second plus léger."""
     return melanger((0, 1, 0, goutte(150, 82, .12, chute=.045)), (0, .12, 0, frottement(500, .03)), (.13, .7, 0, goutte(135, 78, .12, chute=.04)))
@@ -196,6 +208,10 @@ YEUX = {  # {nom: (force, recette)}
     "muet": (-33, lambda: salle(melanger((0, 1, 0, chante(((0, RE5), (.05, RE5), (.16, LA4)), .2, ((0, 700), (.15, 330)), .035)), (.17, .5, 0, bois(RE4, .035))))),
     "reprend": (-33, lambda: salle(melanger((0, .5, 0, bois(RE4, .035)), (.03, 1, 0, chante(((0, LA4), (.05, LA4), (.16, RE5)), .22, ((0, 330), (.15, 720)), .04))))),
     "avale": (-35, lambda: salle(melanger((0, 1, 0, goutte(430, 170, .1, chute=.06)), (.075, .8, 0, goutte(170, 290, .08))), .12)),
+    "surprise": (-32, lambda: salle(melanger((0, 1, 0, chante(((0, LA4), (.04, RE5), (.1, LA5)), .17, ((0, 400), (.1, 950)), .03)), (.05, .08, .2, cloche(LA6, .06))))),
+    "zip": (-33, lambda: salle(melanger((0, .5, 0, goutte(170, 110, .05)), (0, 1, 0, _coulisse()), (0, .07, 0, frottement(2600, .2, attaque=.09)), (.15, .5, .1, goutte(560, 1250, .035))), .18)),
+    "ploc": (-38, lambda: salle(melanger((0, 1, 0, goutte(520, 980, .05)), (.05, .3, .2, goutte(900, 1500, .03))), .26)),
+    "boing": (-31, lambda: salle(melanger((0, .7, 0, goutte(220, 120, .1)), (0, 1, 0, _ressort())), .12)),
     "clin": (-36, lambda: salle(melanger((0, 1, .25, cloche(RE6, .12)), (.05, .5, .35, cloche(LA6, .1))))),
 }
 FENETRES = {

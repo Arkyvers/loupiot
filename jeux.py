@@ -1,9 +1,13 @@
 """Repérer un jeu, même en fenêtré ou réduit, à la mémoire graphique que Windows lui compte. Rien n'est lu dans le jeu, donc rien qu'un anti-triche puisse reprocher."""
+import ctypes
 import re
 import threading
 
 import psutil
 import pywintypes
+import win32api
+import win32con
+import win32gui
 import win32pdh
 
 CONNU, INCONNU = 500, 1500  # Mo réservés sur la carte : un jeu de magasin compte dès le premier, tout autre programme absent de la liste dès le second
@@ -36,6 +40,50 @@ def _carte():
         if m := re.match(r"pid_(\d+)_", nom):
             pris[int(m[1])] = pris.get(int(m[1]), 0) + octets
     return {numero: octets // 2**20 for numero, octets in pris.items()}
+
+
+def _programme(fenetre):
+    numero = ctypes.c_ulong()
+    ctypes.windll.user32.GetWindowThreadProcessId(fenetre, ctypes.byref(numero))
+    return numero.value
+
+
+CALQUE = 0x20 | 0x80 | 0x08000000  # que la souris traverse, fenêtre d'outil, jamais active : ni un jeu, ni un film
+AGRANDIE = 0xC00000 | 0x1000000  # un bord, et agrandie : sur un écran sans barre des tâches, elle le couvre pourtant en entier
+
+
+def _fenetre(f):
+    """(son programme, est-elle sur l'écran principal, le couvre-t-elle en plein écran), ou None si ce n'est pas une vraie fenêtre qu'on voit."""
+    u, cachee = ctypes.windll.user32, ctypes.c_int()
+    try:
+        if not u.IsWindowVisible(f) or u.IsIconic(f) or win32gui.GetWindowLong(f, win32con.GWL_EXSTYLE) & CALQUE or not (ecran := u.MonitorFromWindow(f, 0)):
+            return None
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(f, 14, ctypes.byref(cachee), 4)  # 14 : cachée par Windows, comme une application suspendue
+        if cachee.value:
+            return None
+        infos, place = win32api.GetMonitorInfo(ecran), win32gui.GetWindowRect(f)
+        bords = infos["Monitor"]
+        couvre = place[0] <= bords[0] and place[1] <= bords[1] and place[2] >= bords[2] and place[3] >= bords[3]
+        return _programme(f), bool(infos["Flags"] & 1), couvre and win32gui.GetWindowLong(f, win32con.GWL_STYLE) & AGRANDIE != AGRANDIE
+    except pywintypes.error:  # elle vient de se fermer
+        return None
+
+
+def plein_ecran(principal=False):
+    """Vrai si un jeu, un film ou une présentation occupe l'écran principal, même quand on est passé sur l'autre pour écrire à quelqu'un ; ou, sauf `principal`, l'écran où l'on est.
+    Windows a sa propre réponse, mais elle compte le calque invisible que NVIDIA pose sur tout l'écran : il suffisait de baisser ses fenêtres pour « jouer »."""
+    u = ctypes.windll.user32
+    bureau, f = _programme(u.GetShellWindow()), u.GetTopWindow(0)
+    en_grand = lambda vue: bool(vue and vue[2] and vue[0] != bureau)
+    for _ in range(3000):  # de haut en bas, la première vraie fenêtre de l'écran principal décide
+        if not f:
+            break
+        if (vue := _fenetre(f)) and vue[1]:
+            if en_grand(vue):
+                return True
+            break
+        f = u.GetWindow(f, 2)
+    return not principal and en_grand(_fenetre(u.GetForegroundWindow()))
 
 
 def en_cours():
