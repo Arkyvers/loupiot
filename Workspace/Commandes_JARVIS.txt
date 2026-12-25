@@ -5,6 +5,7 @@ LUI PARLER
   « Loupiot, … »                  Commence par son nom, puis parle normalement
   Quand il pose une question     Réponds directement, sans redire son nom
   Stop                           Il se tait, même en pleine phrase
+  Reparle-lui                    Pendant qu'il réfléchit ou répond, sans son nom : il se tait, oublie sa réponse et t'écoute. En appel, dis son nom
   Répète                         Redit sa dernière phrase
   Que sais-tu faire ?            Quelques exemples à essayer
   Ouvre le guide                 Cette liste, avec une recherche
@@ -19,6 +20,11 @@ SON MICRO
   Coupe ton micro                Il n'entend plus rien, même après un redémarrage
   Ctrl + Alt + M                 Coupe ou rallume le micro. Si une autre application a pris cette touche, c'est Ctrl + Alt + N : son menu montre la bonne
   Un micro barré dans ses yeux   Il est coupé. Pour le rallumer : les touches, le bouton « Micro coupé » ou son menu
+  Change de micro / Choisis mon casque      Une liste, et un essai de chacun. Aussi dans son menu, près de l'heure
+
+SES MOUVEMENTS ET SES BRUITS
+  Coupe tes bruits / Remets tes bruits      Aussi dans son menu, près de l'heure. Sa voix coupée les coupe aussi, un appel les rend deux fois plus doux
+  Tire une carte ou sa fenêtre   Elle ondule derrière la souris. Lancée, elle glisse et s'arrête au bord de l'écran
 
 RAPPELS ET RÉVEIL
   Rappelle-moi demain à 10 h d'appeler le garage
@@ -74,7 +80,8 @@ TON PC
   Ouvre le bloc-notes            Logiciels, jeux Steam, applications du Store
   Mets le son à 30 / Monte le son / Coupe le son
   Mets de la musique             Lance Spotify, Deezer, Apple Music ou Amazon Music
-  Pause musique / Musique suivante
+  Mets la chanson Papaoutai      Il la cherche dans Spotify et la lance. Aussi « mets Stromae sur Spotify »
+  Pause musique / Musique suivante      Il te dit ce qui joue vraiment
   Prends une capture d'écran     Rangée dans Images, Captures d'écran
   Garde ce moment / Clippe ça    Les dernières minutes de ton jeu en vidéo, avec NVIDIA App
   Filme ma partie                « Arrête de filmer » à la fin. Rangé dans Vidéos, NVIDIA
@@ -83,7 +90,7 @@ TON PC
   Éteins le PC dans 30 minutes   Il demande avant. « Annule l'extinction » l'arrête
   Mon PC rame / Tableau de bord      Processeur, mémoire, disques, et ce qui prend de la place
   Nettoie le PC                  Les fichiers temporaires de plus d'une semaine. Il demande avant
-  Libère la carte graphique      Il le fait déjà quand un jeu passe en plein écran
+  Libère la carte graphique      Il le fait déjà quand tu lances un jeu, même en fenêtré
 
 ÉCRIRE À QUELQU'UN
   « Écris à Léo que j'arrive »      Sur Discord. Il vérifie la conversation, demande ton accord, puis envoie
@@ -120,7 +127,7 @@ CE QU'IL FAIT TOUT SEUL
   Le matin                       Rendez-vous, échéances et météo
   Le soir                        Bilan de la journée et programme du lendemain
   En appel ou en réunion         Il écrit au lieu de parler
-  La nuit et en plein écran      Il se tait, sauf pour tes rappels
+  La nuit, en jeu, en plein écran      Il se tait, sauf pour tes rappels
   Ne me dérange pas pendant deux heures      Ou « jusqu'à 18 h »
   « Pas maintenant » trois fois de suite      Il arrête ce sujet. « Reprends le briefing » le remet
 
@@ -132,6 +139,13 @@ SES MODES
 SON NOM ET LE TIEN
   Appelle-toi Nova               Il répond ensuite à « Nova »
   Je m'appelle Untel
+
+TON TÉLÉPHONE
+  Branche mon téléphone          Un guide pas à pas, avec ton propre compte Tailscale, gratuit pour un usage personnel. Android : à l'essai
+  Écris-lui, ou touche le micro  Tiens-le pour parler, ou touche-le et laisse le silence finir ta phrase. Il répond alors sur ton téléphone
+  Le bouton +                    Photographier un courrier, voir l'écran du PC et cliquer dedans, sa voix, son micro
+  Tire ses yeux vers le bas      Pour l'accueil. Repousse-les pour revenir à la conversation
+  Mes comptes, « Mon téléphone »      Pour le débrancher : plus aucun téléphone n'entre
 
 POUR JOUER
   Mes jeux Steam / Choisis un jeu

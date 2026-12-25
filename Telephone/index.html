@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="fr" data-version="{{version}}">
+<head>
+<meta charset="utf-8">
+<title>{{nom}}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="{{nom}}">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="/icone-180.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icone-180.png">
+<link rel="stylesheet" href="/app.css?v={{version}}">
+</head>
+<body>
+<div id="aura" aria-hidden="true"></div>
+<div id="scene">
+  <main id="fil" aria-live="polite" aria-label="Conversation"></main>
+  <section id="accueil" aria-label="Accueil">
+    <h1 id="bonjour"></h1>
+    <p id="sous"></p>
+    <div id="avenir"></div>
+  </section>
+  <nav id="idees" aria-label="Idées"></nav>
+  <p id="consigne" role="status"></p>
+  <form id="composeur" autocomplete="off">
+    <button type="button" id="plus" aria-label="Plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <textarea id="mot" rows="1" maxlength="1000" placeholder="Écris-lui…" aria-label="Ton message" enterkeyhint="send"></textarea>
+    <canvas id="onde" aria-hidden="true"></canvas>
+    <button id="envoi" aria-label="Envoyer" disabled><svg class="fleche" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><svg class="micro" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a3.2 3.2 0 013.2 3.2v4.6a3.2 3.2 0 01-6.4 0V6.7a3.2 3.2 0 013.2-3.2zM5.5 11a6.5 6.5 0 0013 0M12 17.5v3"/></svg></button>
+  </form>
+</div>
+<div id="ecran" hidden role="dialog" aria-label="Écran du PC">
+  <div id="cadre"><img id="vue" alt="Écran du PC. Touche l'image pour cliquer, touche deux fois pour agrandir."></div>
+  <div id="barre"><span id="astuce" class="doux">Touche pour cliquer. Deux fois pour agrandir.</span><button type="button" id="autre" hidden>Autre écran</button><button type="button" id="finir" class="clair">Fermer</button></div>
+</div>
+<div id="voile" aria-hidden="true"></div>
+<div id="cartes"></div>
+<canvas id="ilot" aria-hidden="true"></canvas>
+<button id="caresse" aria-label="{{nom}}"></button>
+<input type="file" id="photo" accept="image/jpeg,image/png" hidden>
+<script src="/app.js?v={{version}}"></script>
+</body>
+</html>

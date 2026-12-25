@@ -1,0 +1,166 @@
+/* Le style des yeux et des cartes de cartes.py et ilot.py, pour un iPhone. */
+@property --teinte { syntax: "<color>"; inherits: true; initial-value: #5abeff; }
+@property --force { syntax: "<number>"; inherits: true; initial-value: 0; }
+:root {
+  color-scheme: dark;
+  --fond: #0a0a0c; --noir: #000; --lui: #161619; --moi: #1c3040; --bouton: #1f1f23; --appui: #38383f; --doux: #a8a8b0;
+  --bleu: #5abeff; --or: #ffbe46; --vert: #6eeba0; --violet: #be82ff;
+  --haut: env(safe-area-inset-top, 0px); --bas: env(safe-area-inset-bottom, 0px);
+  --ressort: cubic-bezier(.34, 1.42, .5, 1);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --ressort: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 18.9%, 1.077 21.4%, 1.101 24%, 1.099 27.3%, 1.063 33.2%, 1.02 39.8%, .994 46.2%, .986 52.3%, .996 67.2%, 1.001 81.4%, 1); }
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--fond); color: #fff; font: 17px/1.36 -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+body { position: fixed; inset: 0; overflow: clip; user-select: none; -webkit-user-select: none; }
+button { font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1.2; color: #fff; background: var(--bouton); border: 0; border-radius: 22px; min-height: 44px; padding: 10px 18px; cursor: pointer; transition: transform .26s var(--ressort), background .16s, opacity .2s; }
+button:active { transform: scale(.94); background: var(--appui); transition-duration: .07s; }
+button:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
+button:disabled { opacity: .45; }
+button.clair { background: #fff; color: #000; }
+button.clair:active { background: #d6d6de; }
+.doux { color: var(--doux); font-size: 14px; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* La lueur de son humeur, derrière elle */
+#aura { position: absolute; inset: 0; opacity: calc(.1 + .3 * var(--force)); background: radial-gradient(80vw 39vh at 50% 19vh, var(--teinte), transparent); transition: --teinte .6s, --force .5s; pointer-events: none; }
+#ilot { position: absolute; top: 0; left: 0; pointer-events: none; }
+#caresse { position: absolute; background: none; border-radius: 40px; padding: 0; min-height: 0; touch-action: none; }
+#caresse:active { transform: none; background: none; }
+
+#scene { position: absolute; top: 0; left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); height: var(--vh, 100%); display: flex; flex-direction: column; transition: opacity .28s, filter .28s; }
+.carte-ouverte #scene { opacity: .3; }
+
+#fil { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: calc(var(--ile, 120px) + 16px) 14px 10px; display: flex; flex-direction: column; gap: 7px; user-select: text; -webkit-user-select: text;
+  -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--ile, 120px) - 16px), #000 calc(var(--ile, 120px) + 14px)); mask-image: linear-gradient(to bottom, transparent calc(var(--ile, 120px) - 16px), #000 calc(var(--ile, 120px) + 14px)); scrollbar-width: none; }
+#fil::-webkit-scrollbar { display: none; }
+#fil::before { content: ""; margin-top: auto; }
+.accueil #fil { visibility: hidden; }
+.bulle { max-width: 82%; padding: 10px 15px; border-radius: 20px; background: var(--lui); align-self: flex-start; border-bottom-left-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; transform-origin: 0 100%; }
+.bulle.moi { background: var(--moi); align-self: flex-end; border-radius: 20px; border-bottom-right-radius: 7px; transform-origin: 100% 100%; }
+.bulle.souci { background: #2a1616; color: #ffb3ab; }
+.nait { animation: naitre .42s var(--ressort) both; }
+@keyframes naitre { from { opacity: 0; transform: scale(.7) translateY(10px); } 35% { opacity: 1; } }
+.heure { align-self: center; color: #77777f; font-size: 12px; padding: 8px 0 2px; }
+.points { display: flex; gap: 6px; padding: 14px 16px; }
+.points i { width: 7px; height: 7px; border-radius: 50%; background: #5a5a64; animation: onde 1.14s infinite; }
+.points i:nth-child(2) { animation-delay: .15s; } .points i:nth-child(3) { animation-delay: .3s; }
+@keyframes onde { 0%, 55%, 100% { transform: none; background: #5a5a64; } 27% { transform: translateY(-5px); background: #b9a8ff; } }
+
+#accueil { position: absolute; left: 24px; right: 24px; top: calc(var(--ile, 300px) + 26px); text-align: center; opacity: 0; transform: translateY(14px) scale(.97); transition: opacity .3s, transform .5s var(--ressort); pointer-events: none; }
+.accueil #accueil { opacity: 1; transform: none; transition-delay: .12s; }
+#bonjour { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.4px; }
+#sous { margin: 8px auto 0; color: var(--doux); max-width: 300px; text-wrap: balance; }
+#avenir { display: flex; flex-direction: column; gap: 8px; margin-top: 26px; text-align: left; }
+#avenir div { display: flex; align-items: center; gap: 13px; background: #111114; border-radius: 18px; padding: 12px 16px; }
+#avenir i { width: 9px; height: 9px; border-radius: 50%; background: var(--bleu); box-shadow: 0 0 10px var(--bleu); flex: none; }
+#avenir .rappel i { background: var(--or); box-shadow: 0 0 10px var(--or); }
+#avenir .réveil i { background: var(--violet); box-shadow: 0 0 10px var(--violet); }
+#avenir .démarche i { background: var(--vert); box-shadow: 0 0 10px var(--vert); }
+#avenir span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#avenir small { font-size: 13.5px; color: var(--doux); flex: none; }
+.clavier #accueil { display: none; }
+@media (max-height: 560px) { #avenir { display: none; } }
+
+#idees { display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px 10px; scrollbar-width: none; flex: none; }
+#idees::-webkit-scrollbar { display: none; }
+#idees button { flex: none; font-weight: 500; font-size: 15px; min-height: 40px; padding: 8px 16px; background: #17171b; }
+.ecrit #idees { display: none; }
+
+#composeur { display: flex; align-items: flex-end; gap: 8px; padding: 0 12px calc(10px + var(--bas)); flex: none; transition: padding .2s; }
+.clavier #composeur { padding-bottom: 8px; }
+#composeur button { width: 46px; height: 46px; min-height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
+#mot { flex: 1; min-width: 0; height: 46px; max-height: 132px; resize: none; border: 2px solid var(--lui); border-radius: 23px; background: var(--lui); color: #fff; font: inherit; line-height: 1.3; padding: 10px 16px; outline: none; transition: border-color .2s; user-select: text; -webkit-user-select: text; }
+#mot:focus { border-color: var(--bleu); }
+#mot::placeholder { color: #7d7d86; }
+#envoi { background: #fff; color: #000; }
+#envoi:active { background: #d6d6de; }
+#envoi:disabled { background: var(--bouton); color: #77777f; opacity: 1; transform: scale(.86); }
+
+/* Lui parler : la case devient sa voix, le « plus » se tourne en croix pour annuler */
+#envoi { touch-action: none; -webkit-touch-callout: none; }
+#envoi svg { grid-area: 1 / 1; transition: transform .32s var(--ressort), opacity .16s; }
+#envoi .micro, .vide:not(.ecoute) #envoi .fleche, .tenu #envoi .fleche { opacity: 0; transform: scale(.4) rotate(-40deg); }
+.vide:not(.ecoute) #envoi .micro, .tenu #envoi .micro { opacity: 1; transform: none; }
+#onde { display: none; flex: 1; min-width: 0; height: 46px; border-radius: 23px; background: #0c1820; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bleu) 45%, transparent); }
+#consigne { display: none; flex: none; height: 58px; padding: 17px 20px 0; text-align: center; color: var(--doux); font-size: 15px; }
+.ecoute #mot, .ecoute #idees, .consigne #idees { display: none; }
+.ecoute #onde, .ecoute #consigne, .consigne #consigne { display: block; }
+.ecoute #plus { transform: rotate(45deg); background: #2a1616; color: #ffb3ab; }
+.ecoute #envoi { background: var(--bleu); color: #04121c; box-shadow: 0 0 0 calc(2px + 13px * var(--voix, 0)) color-mix(in srgb, var(--bleu) 26%, transparent), 0 0 24px color-mix(in srgb, var(--bleu) 50%, transparent); transition: transform .26s var(--ressort), box-shadow .09s linear, background .16s; }
+.tenu #envoi { transform: scale(1.28); }
+.annule #envoi { background: #ff6e64; box-shadow: none; }
+.annule #onde { background: #2a1616; box-shadow: inset 0 0 0 1.5px #ff6e64; }
+.annule #consigne { color: #ffb3ab; }
+.bulle.moi.points i { background: #6f8da1; animation-name: onde-bleue; }
+@keyframes onde-bleue { 0%, 55%, 100% { transform: none; background: #6f8da1; } 27% { transform: translateY(-5px); background: #bfe6ff; } }
+
+/* Les cartes sortent de ses yeux */
+#voile { position: absolute; inset: 0; pointer-events: none; }
+.carte-ouverte #voile { pointer-events: auto; }
+#cartes { position: absolute; top: 0; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); height: var(--vh, 100%); pointer-events: none; }
+.carte { --lueur: var(--bleu); position: absolute; left: 0; right: 0; top: calc(var(--ile, 110px) + 12px); max-height: calc(100% - var(--ile, 110px) - 24px - var(--bas)); display: flex; flex-direction: column; pointer-events: auto; will-change: transform; max-width: 520px; margin: 0 auto; }
+.carte > .noir { position: absolute; inset: 0; background: var(--noir); border-radius: 28px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--lueur) 38%, transparent), 0 0 18px color-mix(in srgb, var(--lueur) 34%, transparent), 0 18px 50px rgb(0 0 0 / .55); transform-origin: 50% 0; }
+.carte > .tete { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 12px 8px 20px; touch-action: none; flex: none; }
+.carte h2 { flex: 1; font-size: 19px; line-height: 1.2; font-weight: 650; overflow-wrap: anywhere; }
+.carte .rond { width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.carte .rond svg { width: 15px; height: 15px; }
+.carte > .dedans { position: relative; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 4px 16px 18px; display: flex; flex-direction: column; gap: 10px; user-select: text; -webkit-user-select: text; }
+.carte .bloc { background: #131316; border-radius: 18px; padding: 13px 16px; }
+.carte .choix { background: #13281c; box-shadow: inset 0 0 0 2px var(--vert); }
+.carte .rang { display: flex; gap: 8px; flex-wrap: wrap; }
+.carte .rang button { flex: 1; }
+.carte .bloc b { display: block; font-size: 17px; margin-bottom: 4px; }
+.carte .texte { white-space: pre-wrap; overflow-wrap: anywhere; }
+.carte .etape { display: flex; gap: 14px; text-align: left; font-weight: 400; background: #111113; color: var(--doux); border-radius: 16px; padding: 13px 16px; line-height: 1.35; align-items: baseline; }
+.carte .etape.la { background: var(--moi); color: #fff; }
+.carte .etape.fait { color: var(--vert); }
+.carte .etape span:first-child { min-width: 14px; font-weight: 650; }
+.carte .temps { font-size: 64px; line-height: 1.1; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: -1px; padding: 8px 0 12px; }
+.carte .jauge { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; row-gap: 7px; }
+.carte .jauge b { font-weight: 600; font-size: 16px; }
+.carte .jauge i { flex: 0 0 100%; height: 8px; border-radius: 4px; background: #26262c; position: relative; overflow: hidden; }
+.carte .jauge i::after { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--vert); transform-origin: 0 50%; transform: scaleX(var(--part, 0)); transition: transform .6s var(--ressort), background .4s; }
+.carte .jauge.pleine i::after { background: #ff6e5a; }
+.carte .images { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.carte .images img { width: 100%; height: 150px; object-fit: cover; border-radius: 14px; background: #131316; }
+.carte .images img:first-child { grid-column: 1 / -1; height: 210px; }
+.carte a.bloc { color: #fff; text-decoration: none; display: block; }
+.carte .ligne { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; background: #131316; border-radius: 18px; padding: 13px 16px; font-weight: 400; }
+.carte .ligne svg { flex: none; color: var(--bleu); }
+.carte .ligne span { flex: 1; }
+.carte .ligne b { font-size: 16px; font-weight: 600; margin: 0; display: block; }
+.carte .ligne .doux { display: block; font-size: 13.5px; margin-top: 2px; }
+.carte .bascule { width: 50px; height: 30px; border-radius: 15px; background: #38383f; flex: none; position: relative; transition: background .25s; }
+.carte .bascule::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .35s var(--ressort); }
+.carte [aria-checked="true"] .bascule { background: var(--bleu); }
+.carte [aria-checked="true"] .bascule::after { transform: translateX(20px); }
+.carte.accord { --lueur: var(--or); }
+.carte.accord > .tete { touch-action: auto; }
+.carte.accord h2 { max-height: 44vh; overflow-y: auto; }  /* une longue question défile, les boutons restent là */
+/* Dynamic Island : la carte est l'île qui s'ouvre, ses yeux restent à côté de la caméra */
+.di #cartes { left: 11px; right: 11px; }
+.di .carte { top: var(--y0); max-width: 430px; max-height: calc(100% - var(--y0) - 12px - var(--bas)); transform-origin: 50% 0; }
+.di .carte > .noir { border-radius: 44px; }
+.di .carte.accord > .noir { background: #000; }
+.di .carte > .tete { padding: 48px 18px 8px 26px; }
+.di .carte > .dedans { padding: 4px 18px 22px; }
+.di .carte .bloc, .di .carte .etape, .di .carte .ligne { border-radius: 22px; }
+.carte.accord > .noir { background: #1d1810; box-shadow: 0 0 0 2px var(--or), 0 0 26px color-mix(in srgb, var(--or) 40%, transparent), 0 18px 50px rgb(0 0 0 / .6); }
+
+#ecran { position: absolute; inset: 0; background: var(--fond); display: flex; flex-direction: column; padding: calc(var(--ile, 110px) + 8px) 0 calc(8px + var(--bas)); }
+#cadre { flex: 1; overflow: auto; display: flex; -webkit-overflow-scrolling: touch; }
+#vue { margin: auto; width: 100%; display: block; flex: none; touch-action: manipulation; -webkit-touch-callout: none; }
+#cadre.grand #vue { width: 280%; margin: 0; }
+#barre { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+#astuce { flex: 1; }
+.touche { position: fixed; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 3px solid var(--bleu); animation: touche .5s ease-out forwards; pointer-events: none; }
+@keyframes touche { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+@media (orientation: landscape) and (max-height: 480px) {  /* couché, l'écran du PC prend toute la place */
+  #ecran { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); } #astuce { display: none; } #barre { position: absolute; right: env(safe-area-inset-right); bottom: var(--bas); opacity: .8; }
+  #vue { width: auto; max-width: 100%; max-height: 100%; } #cadre.grand #vue { max-width: none; max-height: none; }
+  .regarde:not(.carte-ouverte) #ilot, .regarde:not(.carte-ouverte) #caresse { visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01s !important; transition-duration: .01s !important; } }

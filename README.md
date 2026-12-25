@@ -34,6 +34,7 @@ Dis son nom, puis parle-lui. Il s'appelle Loupiot, ou comme tu veux. Pour voir t
 - **Ta journée :** le matin, tes rendez-vous et la météo. Il prévient une heure avant chaque rendez-vous.
 - **Montrer plutôt que dire :** images, étapes à cocher, comparatifs, minuteurs. Les vidéos s'ouvrent dans ton navigateur.
 - **Ton PC :** ouvrir un jeu, un logiciel ou un site, chercher sur Internet, régler le son, prendre une capture, filmer ton jeu ou garder ses dernières minutes (« garde ce moment », avec NVIDIA App ; par la Game Bar de Windows, c'est à l'essai), expliquer ce qui est à l'écran, éteindre dans une demi-heure.
+- **Ta musique :** « Mets la chanson Papaoutai », « pause musique », « musique suivante ». Il la cherche dans Spotify et te dit ce qui joue vraiment.
 - **Discord :** il écrit un message, et te demande avant de l'envoyer.
 - **Ta maison :** ta télé et tes lumières. Tu choisis ta marque, il te montre les étapes.
 - **Ton calme :** « Ne me dérange pas pendant deux heures. » En appel, il écrit au lieu de parler.
@@ -41,9 +42,25 @@ Dis son nom, puis parle-lui. Il s'appelle Loupiot, ou comme tu veux. Pour voir t
 
 <img src="images/etapes.png" alt="Une carte d'étapes à cocher" width="400"> <img src="images/comparatif.png" alt="Une carte qui compare deux choix" width="430">
 
+## Sur ton téléphone
+
+<img src="images/telephone.png" alt="Loupiot sur un iPhone : l'accueil, la conversation, l'écoute et la Dynamic Island" width="860">
+
+Parle-lui ou écris-lui depuis ton téléphone, où que tu sois : c'est ton PC qui répond. Tu peux aussi autoriser un message, photographier un courrier, regarder l'écran de ton PC et cliquer dedans. Pas d'App Store : il se pose sur ton écran d'accueil.
+
+Dis **« branche mon téléphone »** : un guide t'accompagne, étape par étape.
+
+<img src="images/guide-telephone.png" alt="Le guide de branchement, en quatre étapes" width="860">
+
+- Le lien passe par [Tailscale](https://tailscale.com), un réseau privé et chiffré, avec **ton propre compte**, [gratuit pour un usage personnel](https://tailscale.com/pricing). Seuls les téléphones de ce compte peuvent entrer. Rien n'est ouvert tant que tu ne l'as pas demandé.
+- Son micro est facultatif : ton téléphone l'exige sur une adresse chiffrée. Le guide te fait activer HTTPS chez Tailscale, ce qui rend publics le nom de ton PC et celui de ton réseau Tailscale, rien d'autre. Ta voix est comprise par ton PC.
+- **Essayé pour de vrai :** iPhone 13 Pro. **À l'essai :** les autres iPhone, la Dynamic Island et Android.
+
 ## Couper son micro
 
 Clique sur « Micro » dans sa fenêtre, dis « coupe ton micro » ou fais **Ctrl + Alt + M** (**N** si une autre application a déjà pris cette touche). Le micro est vraiment fermé, et ses yeux affichent un micro barré tant qu'il l'est. **Ctrl + Alt + J** ouvre sa fenêtre pour lui écrire.
+
+Ses yeux et ses fenêtres font de petits bruits en bougeant : « coupe tes bruits » les enlève.
 
 ## Le fermer
 
@@ -79,6 +96,7 @@ Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Com
 - **Passent par Internet :** la météo (la position approchée de ta ville, chez Open-Meteo, qui garde ses journaux techniques 90 jours), les mots que tu lui fais chercher, les images, les nouvelles, les fiches de service-public.gouv.fr, les comptes que tu branches, tes lumières et la recherche de mises à jour.
 - **« Mode privé »** coupe tout cela.
 - **Il demande** avant d'envoyer un message, d'effacer un souvenir ou d'éteindre le PC.
+- **Ton téléphone :** la conversation et l'image de ton écran passent chiffrées, de ton PC à ton téléphone. La photo d'un courrier est effacée dès qu'elle est lue. « Mes comptes », puis « Débrancher », ferme la porte.
 - **Tes conversations** sont gardées trente jours. « Oublie tout » efface souvenirs, conversations, comptes et sauvegardes.
 - Sa mémoire est enregistrée en clair sur ton PC : ne lui confie ni mot de passe ni code.
 
@@ -104,6 +122,7 @@ Logiciel libre, sous licence [GNU GPL version 3](LICENSE). Tu peux le lire, le m
 - Écoute : [Whisper](https://github.com/openai/whisper) avec [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
 - Voix : [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL 3) et la voix [Siwis](https://datashare.is.ed.ac.uk/handle/10283/2353) (CC BY 4.0)
 - Interface : PyQt6 (GPL 3)
+- Téléphone : [Tailscale](https://tailscale.com), à installer à part
 - Samsung, Philips Hue et WiZ : d'après [samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api), [aiohue](https://github.com/home-assistant-libs/aiohue) et [pywizlight](https://github.com/sbidy/pywizlight)
 - Droits et démarches : [Service Public](https://www.service-public.gouv.fr) / DILA ([Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/))
 - Images : [Openverse](https://openverse.org), avec l'auteur et la licence de chacune

@@ -134,11 +134,10 @@ def traiter(text, jeux):
     if cmd in ("top processus", "qui consomme ma ram"):
         from .GamingGuard.monitor import processus
         return ", ".join(f"{name} {rss/2**20:.0f} Mo" for rss,name,_ in processus()[:5]) or "Aucune mesure."
-    keys = {"pause musique":"playpause", "reprends la musique":"playpause",
-            "musique suivante":"nexttrack", "musique precedente":"prevtrack"}
-    if cmd in keys:
-        pyautogui.press(keys[cmd])
-        return "Commande multimédia envoyée."
+    medias = {"pause musique": "pause", "reprends la musique": "lecture", "musique suivante": "suivante", "musique precedente": "precedente"}
+    if cmd in medias:
+        import machine  # ici, car machine.py se sert déjà de ce fichier
+        return machine.commander_musique(medias[cmd])
     if cmd in ("choisis un jeu", "propose un jeu", "mes jeux steam"):
         titres = sorted(name for name, appid in jeux().items()
                         if str(appid) not in {"431960", "228980", "250820"}

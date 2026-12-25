@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 COMMANDE = [sys.executable, "-u", str(Path(__file__).resolve().parent / "cartes.py")]
@@ -11,6 +12,8 @@ COMMANDE = [sys.executable, "-u", str(Path(__file__).resolve().parent / "cartes.
 class Affichage:
     def __init__(self, geste):
         self.geste, self.programme, self.video, self.verrou = geste, None, None, threading.Lock()
+        self.montree = 0, {}, 0.0  # (numéro, dernière carte, quand) : le téléphone la montre aussi
+        self.discret = lambda: False  # demandé au téléphone, tout se fait sans bruit dans une pièce peut-être vide
 
     def preparer(self):
         """Lance le programme s'il ne tourne pas : il attend ensuite, prêt à ouvrir une carte aussitôt."""
@@ -27,6 +30,8 @@ class Affichage:
         self.geste({"geste": "fermee"})
 
     def envoyer(self, **message):
+        if self.discret():
+            message["muette"] = True
         with self.verrou:
             for essai in range(2):
                 self.preparer()
@@ -38,6 +43,7 @@ class Affichage:
                     self.programme = None
 
     def montrer(self, carte):
+        self.montree = self.montree[0] + 1, carte, time.monotonic()
         if carte["forme"] == "video":
             self.video = carte["id"]
         self.envoyer(carte=carte)

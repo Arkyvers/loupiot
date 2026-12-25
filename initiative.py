@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta
 from statistics import median
 
+import jeux
 import memoire
 import psutil
 import win32api
@@ -15,11 +16,11 @@ SUJETS = {"briefing": "le briefing du matin", "bilan": "le bilan du soir", "aler
 
 
 def presence():
-    """(Untel est devant le PC, une application occupe tout l'écran)"""
+    """(Untel est devant le PC, il joue ou une application occupe tout l'écran). Un jeu compte aussi en fenêtré ou réduit : il garde la carte graphique."""
     inactif = (win32api.GetTickCount() - win32api.GetLastInputInfo()) / 1000
     etat = ctypes.c_int()
     ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(etat))
-    return inactif < 120, etat.value in (2, 3, 4)
+    return inactif < 120, etat.value in (2, 3, 4) or bool(jeux.en_cours())
 
 
 def _minutes(maintenant):

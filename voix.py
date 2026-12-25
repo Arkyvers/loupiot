@@ -1,6 +1,7 @@
 """La voix de JARVIS : Henri, en ligne, d'habitude ; Tom, sur ce PC, en mode privé ou sans Internet."""
 import asyncio
 import sys
+import threading
 import wave
 from functools import lru_cache
 from pathlib import Path
@@ -12,10 +13,11 @@ if not memoire.PARTAGE:
 
 ICI = Path(__file__).resolve().parent
 EN_LIGNE, LOCALE = ICI / "jarvis_voix.mp3", ICI / "jarvis_voix.wav"
+_une_a_la_fois = threading.Lock()  # le PC et le téléphone parlent parfois ensemble, et espeak, qui découpe les mots, ne supporte pas deux phrases à la fois
 
 
-async def _henri(texte):
-    await asyncio.wait_for(edge_tts.Communicate(texte, "fr-FR-HenriNeural", rate="+8%", pitch="-2Hz").save(str(EN_LIGNE)), 8)
+async def _henri(texte, fichier):
+    await asyncio.wait_for(edge_tts.Communicate(texte, "fr-FR-HenriNeural", rate="+8%", pitch="-2Hz").save(str(fichier)), 8)
 
 
 @lru_cache(1)
@@ -45,14 +47,15 @@ def carillon():
     return pygame.sndarray.make_sound(points if canaux == 1 else np.repeat(points[:, None], canaux, axis=1).copy(order="C"))
 
 
-def generer(texte, prive=False):
-    """Fabrique le son de ce texte et rend son fichier."""
+def generer(texte, prive=False, pour=""):
+    """Fabrique le son de ce texte et rend son fichier. `pour` : un autre fichier, quand le PC parle peut-être en même temps."""
+    en_ligne, locale = (f.with_stem(f"{pour}_voix") if pour else f for f in (EN_LIGNE, LOCALE))
     if not prive and not memoire.PARTAGE:
         try:
-            asyncio.run(_henri(texte))
-            return str(EN_LIGNE)
+            asyncio.run(_henri(texte, en_ligne))
+            return str(en_ligne)
         except Exception as e:
             print("Voix en ligne indisponible :", type(e).__name__)
-    with wave.open(str(LOCALE), "wb") as fichier:
+    with _une_a_la_fois, wave.open(str(locale), "wb") as fichier:
         _locale().synthesize_wav(texte, fichier)
-    return str(LOCALE)
+    return str(locale)

@@ -10,7 +10,7 @@ import machine
 import video
 from Workspace.assistant_local import normaliser
 
-POLI = re.compile(r"(?:(?:est[ -]ce que )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|je veux que tu|je voudrais que tu|j'aimerais que tu|il faut que tu)|s'il (?:te|vous) plait|vas[ -]y|allez|ok|bon|alors|euh|dis donc),? (?=\w)")
+POLI = re.compile(r"(?:(?:est[ -]ce que )?(?:tu peux|peux[ -]tu|tu pourrais|pourrais[ -]tu|tu veux bien|je veux que tu|je voudrais que tu|j'aimerais que tu|il faut que tu|pouvez[ -]vous|pourriez[ -]vous|voulez[ -]vous|veuillez)|s'il (?:te|vous) plait|vas[ -]y|allez|ok|bon|alors|euh|dis donc),? (?=\w)")
 FIN = re.compile(r",? (?:s'il (?:te|vous) plait|stp|merci|pour moi|maintenant|tout de suite)$")
 PC = r"(?:l'ordinateur|l'ordi|le pc|mon pc|mon ordinateur|mon ordi|cet ordinateur|la machine|windows)"
 RAPPEL = re.compile(r"(?:me )?rappell?er?(?:[ -](?:le[ -])?moi)?\b(?! toi)")

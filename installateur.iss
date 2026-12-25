@@ -50,6 +50,7 @@ Type: filesandordirs; Name: "{app}\Workspace\GamingGuard\__pycache__"
 Type: files; Name: "{userstartup}\{#Nom}.lnk"
 Type: files; Name: "{app}\vision_live.txt"
 Type: files; Name: "{app}\jarvis_voix.*"
+Type: files; Name: "{app}\telephone_voix.*"
 Type: files; Name: "{app}\journal.log"
 Type: files; Name: "{app}\amis_discord.txt"
 
@@ -73,6 +74,9 @@ begin
       // Seulement ses fichiers à lui : le dossier choisi peut contenir autre chose. RemoveDir n'efface qu'un dossier vide.
       DelTree(ExpandConstant('{app}\Workspace\organisation.sqlite3*'), False, True, False);
       RemoveDir(ExpandConstant('{app}\Workspace'));
+      DelTree(ExpandConstant('{app}\Donnees\courriers\*.jpg'), False, True, False);
+      RemoveDir(ExpandConstant('{app}\Donnees\courriers'));
+      RemoveDir(ExpandConstant('{app}\Donnees'));
       RemoveDir(ExpandConstant('{app}'));
       DelTree(ExpandConstant('{%USERPROFILE}\{#Nom}-Sauvegardes\jarvis-*.zip'), False, True, False);
       RemoveDir(ExpandConstant('{%USERPROFILE}\{#Nom}-Sauvegardes'));

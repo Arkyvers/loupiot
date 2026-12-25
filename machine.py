@@ -11,8 +11,12 @@ from urllib.parse import quote_plus
 
 import psutil
 import pyautogui
+import win32gui
+import win32process
 
 import memoire
+import son
+from Workspace.GamingGuard.monitor import GO, mesurer
 from Workspace.assistant_local import duree, normaliser
 
 SITES = {  # le nom dit, sans espace ni accent
@@ -136,6 +140,87 @@ def luminosite(voulu):
         return "Cet écran ne se règle pas depuis Windows. Utilise ses boutons."
 
 
+def _spotify():
+    """La fenêtre de Spotify, même cachée près de l'heure, et son titre : celui de la chanson quand elle joue. (None, "") s'il n'est pas ouvert."""
+    trouvees = [(None, "")]
+
+    def voir(fenetre, _):
+        titre = win32gui.GetWindowText(fenetre)
+        if titre and win32gui.GetClassName(fenetre).startswith("Chrome_WidgetWin"):
+            try:
+                if psutil.Process(win32process.GetWindowThreadProcessId(fenetre)[1]).name().lower() == LECTEURS["Spotify"]:
+                    trouvees.append((fenetre, titre))
+            except psutil.Error:
+                pass
+    win32gui.EnumWindows(voir, None)
+    return max(trouvees, key=lambda f: (" - " in f[1], bool(f[0])))
+
+
+def _ordonner(fenetre, ordre):
+    """Un ordre précis pour Spotify seul (WM_APPCOMMAND). La touche du clavier, elle, bascule : sans musique, « pause » en lance une, et elle peut viser une vidéo du navigateur."""
+    try:
+        win32gui.SendMessageTimeout(fenetre, 0x319, fenetre, ordre << 16, 2, 2000)
+    except win32gui.error:
+        pass  # il est figé : son titre ne changera pas, et la réponse le dira
+
+
+def _lancer_spotify(attendre):
+    """Le titre de sa fenêtre dit si la musique a vraiment commencé."""
+    for _ in range(20):
+        fenetre, titre = _spotify()
+        if fenetre:
+            break
+        attendre(.5)
+    else:
+        return "Je n'arrive pas à ouvrir Spotify."
+    if " - " in titre:
+        return f"Ça joue déjà : {titre}."
+    for _ in range(2):
+        _ordonner(fenetre, 46)
+        for _ in range(12):
+            attendre(.25)
+            if " - " in (titre := _spotify()[1]):
+                return f"C'est lancé : {titre}."
+    return "Spotify est ouvert, mais rien ne joue. Donne-moi un titre ou un artiste."
+
+
+def commander_musique(quoi, attendre=time.sleep):
+    """« pause », « lecture », « suivante » ou « precedente ». Rend ce qui s'est vraiment passé : depuis un téléphone, on ne peut pas aller voir."""
+    fenetre, titre = _spotify()
+    if quoi == "lecture" and fenetre:
+        return _lancer_spotify(attendre)
+    if " - " in titre:
+        _ordonner(fenetre, {"pause": 47, "suivante": 11, "precedente": 12}[quoi])
+        for _ in range(12):
+            attendre(.25)
+            if (nouveau := _spotify()[1]) != titre and (quoi == "pause") != (" - " in nouveau):
+                return "C'est en pause." if quoi == "pause" else f"C'est parti : {nouveau}."
+        return "Spotify n'a pas réagi."
+    if quoi == "pause" and not son.joue():
+        return "Rien ne joue en ce moment."
+    pyautogui.press({"suivante": "nexttrack", "precedente": "prevtrack"}.get(quoi, "playpause"))
+    if quoi != "pause":
+        return {"lecture": "J'ai relancé la lecture.", "suivante": "Je passe au suivant.", "precedente": "Je reviens au précédent."}[quoi]
+    attendre(1)
+    return "C'est en pause." if not son.joue() else "J'ai appuyé sur pause, mais j'entends encore du son sur le PC."
+
+
+def etat():
+    """L'état du PC : [(nom, part de 0 à 100, détail)], et les programmes les plus gourmands."""
+    m, noms = mesurer(), {}
+    for octets, nom, _ in m["top"]:
+        noms[nom.removesuffix(".exe")] = noms.get(nom.removesuffix(".exe"), 0) + octets
+    return ([("Processeur", m["cpu"], ""), ("Mémoire", m["ram"].percent, f"{m['ram'].used / GO:.0f} sur {m['ram'].total / GO:.0f} Go")]
+            + [(f"Disque {lettre[:1]}", d.percent, f"{d.free / GO:.0f} Go libres") for lettre, d in m["disks"].items() if d],
+            "Les plus gourmands en mémoire : " + ", ".join(f"{n} {o / GO:.1f} Go".replace(".", ",") for n, o in noms.items()))
+
+
+def etat_dit():
+    """Le même, en une phrase."""
+    (_, processeur, _), (_, memoire_vive, _), *disques = etat()[0]
+    return f"Processeur à {processeur:.0f} %, mémoire à {memoire_vive:.0f} %." + (" Il reste " + ", ".join(f"{detail.removesuffix(' libres')} sur {nom[-1]}" for nom, _, detail in disques) + "." if disques else "")
+
+
 def musique(attendre=time.sleep):
     """Relance le lecteur de musique ouvert, ou ouvre celui qui est installé."""
     ouverts = {p.info["name"].lower() for p in psutil.process_iter(["name"]) if p.info["name"]}
@@ -147,5 +232,7 @@ def musique(attendre=time.sleep):
         nom = trouve[0]
         os.startfile("shell:AppsFolder\\" + trouve[1])
         attendre(7)
+    if nom == "Spotify":
+        return _lancer_spotify(attendre)
     pyautogui.press("playpause")
     return f"{nom} est lancé. S'il reste muet, choisis un titre."

@@ -4,8 +4,11 @@ import re
 
 from Workspace.assistant_local import normaliser
 
-DEBUT = re.compile(r"(?:(?:est ce que |s'il (?:te|vous) plait |dis moi |dis |bon |c'est bon |donc |alors |(?:il )?faut |(?:il )?faudrait |j'y vois rien |j'entends rien |on entend rien |j'aime pas cette (?:chanson|musique) |euh |ok |allez |vas y |hey |he )|(?:(?:tu (?:peux|veux|pourrais) pas|tu peux|peux tu|tu pourrais|pourrais tu|tu veux bien|tu voudrais bien|je veux que tu|je voudrais que tu|j'aimerais que tu|il faut que tu|il faudrait que tu)(?: me | nous | te | m'| )))+")
+DEBUT = re.compile(r"(?:(?:salut |bonjour |est ce que |s'il (?:te|vous) plait |dis moi |dis |bon |c'est bon |donc |alors |(?:il )?faut |(?:il )?faudrait |j'y vois rien |j'entends rien |on entend rien |j'aime pas cette (?:chanson|musique) |euh |ok |allez |vas y |hey |he )|(?:(?:pouvez vous|vous pouvez|pourriez vous|vous pourriez|voulez vous|vous voulez bien|veuillez|tu (?:peux|veux|pourrais) pas|tu peux|peux tu|tu pourrais|pourrais tu|tu veux bien|tu voudrais bien|je veux que tu|je voudrais que tu|j'aimerais que tu|il faut que tu|il faudrait que tu)(?: me | nous | te | m'| )))+")
 FIN = re.compile(r"(?: (?:s'il (?:te|vous) plait|stp|svp|merci|maintenant|tout de suite|vite|pour moi|steuplait|du coup|(?:elle|il|c')(?: est|est) (?:vraiment |beaucoup |bien )?trop \w+))+$")
+# Depuis le téléphone, on précise où : « ouvre Discord sur mon PC ». Seulement après un ordre : « installe Blender sur mon PC » garde tous ses mots.
+SUR_LE_PC = re.compile(r"^(\W*(?:(?:est[ -]ce que )?(?:tu (?:peux|pourrais)|(?:peux|pourrais)[ -]tu|vas[ -]y|allez),? )?(?:me |m')?(?:me[ts]s?|mettre|ouvr\w+|lanc\w+|d[ée]marr\w+|jou\w+|[ée]cout\w+|pass\w+|coup\w+|mont\w+|baiss\w+|augment\w+|diminu\w+|arr[êe]t\w+|ferm\w+|repren\w+|remet\w*)\b"
+                       r"(?!\W*(?:toi|te)\b).*?\S),? (?:sur|depuis) (?:(?:mon|le|ton) |l['’])(?:pc|ordi(?:nateur)?)(?=\W*$|,? s['’]il (?:te|vous) pla[iî]t\W*$)", re.I)
 # Ce qui raconte, demande pourquoi, ou parle de plus tard : agir tout de suite serait une erreur.
 LAISSER = re.compile(r"\b(?:ne|arrete[rz]? de|du tout|voisine?s?|chez|pas(?! assez)|jamais|pourquoi|comment|combien|quand|si|que|qui|j'ai|il a|elle a|on a|il est|est (?!(?:\w+ )?(?:trop|assez) (?:fort|faible|bas))|etait|s'est|toute seule|acheter|achete|coute|chambre|cuisine|salon|bureau|couloir|entree|garage|bain|demain|hier|ce soir|dans \w+ (?:minutes?|heures?|secondes?)|rappelle|reveille|previens|ecris|envoie|branche|debranche|connecte|cherche|video|et)\b|\bn'|\b(?:a|vers|jusqu'a) \d{1,2} ?h")
 TELE = re.compile(r"\b(?:tele|television|tv|teloche|televiseur)\b")
@@ -28,7 +31,10 @@ COULEURS = {rf"{nom}{fin}": nom for nom, fin in (("rouge", "s?"), ("vert", "(?:e
 SUR_LA_TELE = re.compile(r"^(?:me[ts]s?|allume[rz]?|balance[rz]?|mettre|mettes|lancer?|ouvrir|ouvre|affiche[rz]?|passer?|(?:je veux|je voudrais)(?: regarder| voir)?|(?:on va )?(?:regarder|voir))(?: moi| nous)? (.{2,30}?) (?:sur|a) (?:la|ma|cette) (?:tele|tv|television)$")
 TELE_SUR = re.compile(r"^(?:me[ts]s?|mettre|passer?|change[rz]?)(?: moi| nous)? (?:la|ma|cette) (?:tele|tv|television) (?:sur|en) (.{2,30})$")
 FIXES = [(re.compile(motif), phrase) for motif, phrase in (
+    (r"(?:me[ts]s?|mettre|fais) (?:en |sur )?pause", "pause musique"),
+    (r"(?:ouvre|ouvrir|lance|lancer|demarre) (?:moi )?spotify et (?:me[ts]s?|lance|joue)(?: moi)? (?:de la |la |une |ma )?(?:musique|chanson)", "mets de la musique"),
     (r"(?:fais |faire |prends |prendre )?(?:moi )?(?:une |un )?(?:capture|screen|screenshot|copie)(?: (?:d'|de l'|de mon |mon |l')?ecran)?|(?:prends|prendre) (?:moi )?(?:l'|mon )ecran en photo|(?:capture|screen)[er]? (?:l'|mon )ecran", "prends une capture d'écran"),
+    (r"(?:(?:on est |nous sommes |c'est )?quel(?:le)? (?:jour|date)(?: (?:sommes nous|on est|est on|est ce|est il|nous sommes))?|(?:quelle est|c'est quoi|donne moi) la date(?: du jour)?|on est le combien)(?: aujourd'hui)?", "quel jour sommes-nous"),
     (r"(?:(?:il est|on est|c'est)(?: a)? quelle heure|quelle heure (?:est il|il est)(?: la)?|(?:dis moi |tu sais |tu as |t'as )?(?:pas )?(?:l'heure (?:qu'il est|il est)|l'heure|quelle heure (?:il est|est il))|il est quelle heure la|l'heure qu'il est|(?:t'as|tu as|donne moi|dis moi|c'est quoi) l'heure|(?:me )?(?:dire|donner) l'heure|l'heure)", "quelle heure est-il"),
     (r"(?:(?:(?:te )?mettre|(?:te )?mettes|met[sz]?(?: toi)?|mise) a jour|(?:fais|faire|installe[rz]?|lancer?|cherche[rz]?|verifie[rz]?)(?: moi)? (?:une |la |les |s'il y a une )?mises? a jour|(?:t'as|tu as|il y a|y a) une (?:nouvelle )?mise a jour)", "mets-toi à jour"),
     (r"(?:(?:montre|affiche|ouvre|li[st]|lire|liste|donne|dis)[rz]?(?: moi)? |c'est quoi |quels sont |j'ai quoi comme |j'ai |va (?:dans|sur) )(?:mes |des )?rappels(?: prevus)?", "mes rappels"),
@@ -109,13 +115,14 @@ def _musique(cmd):
         return "reprends la musique"
     if parle and (re.match(rf"{ETEINS}|enlev\w*", cmd) or "pause" in cmd):
         return "pause musique"
-    if re.fullmatch(r"(?:me[ts]s?|mettre|mettes|lance[rz]?|balance[rz]?|fous|joue[rz]?|je veux (?:ecouter|entendre)|je voudrais ecouter)(?: moi| nous)? (?:de la |un peu de |la |une )?(?:musique|chanson)|(?:me[ts]s?|mettre)(?:(?: moi| nous) du| un peu de) son", cmd):
+    if re.fullmatch(r"(?:me[ts]s?|mettre|mettes|lance[rz]?|balance[rz]?|fous|joue[rz]?|je veux (?:ecouter|entendre)|je voudrais ecouter)(?: moi| nous)? (?:de la |un peu de |la |une |ma )?(?:musique|chanson)(?: (?:sur|avec|dans) (?:spotify|deezer))?|(?:me[ts]s?|mettre)(?:(?: moi| nous) du| un peu de) son", cmd):
         return "mets de la musique"
     return None
 
 
 def reformuler(ordre):
     """La phrase connue du programme, ou celle de l'utilisateur sans y toucher."""
+    ordre = SUR_LE_PC.sub(r"\1", str(ordre))
     cmd = " ".join(normaliser(str(ordre)).replace("-", " ").replace("%", " ").split()).strip(" .,!?…")
     cmd = " ".join(re.sub(r"[,;:!?.]", " ", cmd).split())
     nu = FIN.sub("", DEBUT.sub("", cmd, count=1) if DEBUT.match(cmd) else cmd).strip()

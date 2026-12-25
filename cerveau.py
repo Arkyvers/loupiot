@@ -14,6 +14,7 @@ from urllib.parse import quote
 import pywintypes
 import win32cred
 
+import colibri
 import dates
 import jugement
 import memoire
@@ -43,9 +44,12 @@ Rappels, plus importants que tout le reste :
 - Tristesse, fatigue, fierté : une phrase sur ce qu'il ressent, avec ses mots à lui, avant tout le reste, même avant une blague.
 - Un rendez-vous tombe à la même heure qu'un autre de la liste : dis-le, nomme l'autre, et ne l'ajoute pas.
 - Il l'a reporté plusieurs fois, ou un proche attend : propose de le faire maintenant.
+- Une phrase courte continue vos derniers échanges (« et en vert », « et demain ? », « et les miennes ? ») : garde le même sujet et relance la même action avec ce qui change, sans inventer son résultat.
+- Tu peux voir son écran avec l'action regarder : ne dis jamais le contraire.
 - S'il dit montre, guide, compare, explique comment, ou à quoi ressemble : action montrer, avec ses elements remplis.
 - Une action simple et sans risque : lance-la sans demander « veux-tu que ». Ne dis jamais « c'est noté » : le programme l'annonce. Tutoie-le toujours."""
 # Ces ordres sont reconnus dans le code (ordres.py) : les lui proposer aussi ne fait que l'embrouiller.
+CONSIGNE_EN_LIGNE = re.sub(r"(?m)^- (?:reveil|pc|affichage) .*\n", "", jugement.CONSIGNE)  # avec piloter : d'autres mains que le modèle local s'en chargent
 CONSIGNE_LOCALE = re.sub(r"(?m)^- (?:reveil|pc|piloter|affichage) .*\n", "", jugement.CONSIGNE)
 TROP_RISQUE = {"piloter"}  # le modèle local se trompe trop pour cliquer à la place de l'utilisateur
 PROMESSE = re.compile(r"\bj(?:e |')(?:vais )?(?:te |t'|le |la |les |l'|m'en |lui )?(?:lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
@@ -55,12 +59,14 @@ CONSTAT = re.compile(r"(?:il|elle|on|ca|c'est|c'etait|j'ai|j'en|je (?:suis|me|n'
 # Une échéance n'existe que si on en a parlé : le petit modèle en invente une pour chaque démarche.
 TEMPS = re.compile(r"\d|\b(?:week[ -]?end|semaine|mois|jours?|demain|soir|matin|midi|noel|nouvel an|jour de l'an|reveillon|vacances|veille|prochaine?|" + "|".join(dates.JOURS + dates.MOIS) + r")\b")
 PASSE = re.compile(r"\b(?:depuis|il y a) .{0,14}?\b(?:jours?|semaines?|mois|ans?|heures?)\b")
+# Il devine volontiers le temps qu'il fera : seule la vraie météo le sait.
+METEO_INVENTEE = re.compile(r"\bil (?:fera|va faire) (?:beau|bon|froid|chaud|gris|doux|frais|sec|\d)|\bil (?:pleuvra|neigera|va pleuvoir|va neiger)\b|\btemperatures? (?:entre|de|autour)\b")
 DATEES, SUIVIES = {"demarche", "rendez_vous", "rappel", "reveil"}, {"retenir", "demarche", "rendez_vous", "rappel", "tache"}
 # Le petit modèle ajoute parfois une action sans rapport : un message Discord après une blague. Elle ne passe que si la phrase en parle.
 INDICES = {nature: re.compile(motif) for nature, motif in {
     "message": r"message|discord|ecri|envoi|envoy|repon|previen|\bdi[ts] |dire a", "lire_messages": r"message|discord|repon|ecrit|nouvelles de", "ouvrir": r"ouvr|lanc|demarr|\bme[ts]|joue|affich|va sur|application|logiciel|jeu", "volume": r"\bson\b|volume|fort|muet|\bbas\b|entend",
     "tele": r"tele|\btv\b|hdmi|netflix|chaine|film", "led": r"\bleds?\b|lumiere|lampe|ampoule|eclairage|couleur|ambiance|film", "web": r"cherch|internet|\bsite|ouvr|trouv|va sur|google|youtube|en ligne|achet|command", "pc": r"etein|redemarr|veille|verrouill|\bpc\b|ordi", "nommer": r"appel|\bnom|surnom",
-    "affichage": r"ferm|detach|tele|carte|fenetre", "filmer": r"film|enregistr|clip|video|gard|sauv|replay", "capture": r"capture|screen|photo", "mails": r"mail|courriel|boite", "meteo": r"temps|meteo|pleu|pluie|froid|chaud|soleil|neige|parapluie|dehors|temperature", "nouveautes": r"nouvel|actu|\binfos?\b|neuf|titres|se passe",
+    "piloter": r"cliqu|coch|rempli|complet|selectionn|formulaire|bouton|champ|regl|param|option|page|\bsite|fenetre|menu", "affichage": r"ferm|detach|tele|carte|fenetre", "filmer": r"film|enregistr|clip|video|gard|sauv|replay", "capture": r"capture|screen|photo", "mails": r"mail|courriel|boite", "meteo": r"temps|meteo|pleu|pluie|froid|chaud|soleil|neige|parapluie|dehors|temperature", "nouveautes": r"nouvel|actu|\binfos?\b|neuf|titres|se passe",
     "reveil": r"reveil|alarme|\bleve", "regarder": r"ecran|regard|vois|erreur|fenetre|affich|\blis\b", "musique": r"musique|chanson|spotify|deezer|ecout", "luminosite": r"lumin|ecran|sombre|clair|ebloui", "oublier": r"oubli|effac|supprim", "terminer": r"\bbon\b|fait|fini|regle|termin|pay|envoy|renvoy|appel|valid|coch",
     "montrer": r"montr|compar|expli|comment|guid|etape|ressembl|lettre|modele|ecri|redig|image|photo|video|minuteur|aide|idee|recette|liste"}.items()}
 QUESTION = re.compile(r"\?|^(?:verifie|cherche|quel|combien|est[ -]ce|puis[ -]je|peut[ -]on|ai[ -]je|jusqu'a quand|a partir de quand|comment|pourquoi|qui|ou\b|quand)|\b(?:combien de|quel(?:le)?s? (?:delai|preavis|age|montant|date|est|sont)|le droit d|j'ai droit|c'est legal|c'est normal)")
@@ -81,20 +87,36 @@ def fournisseur():
     return "claude" if not memoire.PARTAGE and memoire.reglage("claude") == "oui" and memoire.reglage("prive") != "oui" else None
 
 
+def garde():
+    """Combien de temps Qwen reste chargé après une réponse. Pendant un jeu, pas du tout : la carte lui revient aussitôt."""
+    return 0 if secours.initiative.presence()[1] else GARDE
+
+
 def modele_local():
-    """Le modèle installé sur ce PC, ou None. Il lit aussi les images."""
+    """Le modèle installé sur ce PC, ou None. Il lit aussi les images. Colibrì quand il a la carte ; il ne la prend de lui-même que s'il est choisi, jamais pendant un jeu."""
+    if colibri.pret() or (colibri.en_route() or colibri.choisi() and not secours.initiative.presence()[1]) and colibri.demarrer(_rendre_la_carte):
+        return colibri.NOM
     with urllib.request.urlopen(OLLAMA + "tags", timeout=3) as reponse:
         presents = {m["name"] for m in json.load(reponse)["models"]}
     return next((m for m in LOCAUX if m in presents), None)
 
 
-def demander_ollama(service, corps, delai):
-    """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois."""
+def demander_ollama(service, corps, delai, arret=None):
+    """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois. Avec `arret`, il répond mot à mot et s'interrompt dès que `arret()` est vrai."""
+    if corps.get("model") == colibri.NOM:
+        return colibri.demander(corps, delai, arret)
     requete = urllib.request.Request(OLLAMA + service, json.dumps(corps).encode(), {"Content-Type": "application/json"})
     for essai in range(2):
         try:
             with urllib.request.urlopen(requete, timeout=delai) as reponse:
-                return json.load(reponse)
+                if not arret:
+                    return json.load(reponse)
+                texte = ""
+                for ligne in reponse:
+                    if arret():
+                        raise RuntimeError("abandonné")  # fermer la connexion libère aussitôt le modèle
+                    texte += json.loads(ligne).get("message", {}).get("content", "")
+                return {"message": {"content": texte}}
         except urllib.error.URLError as e:
             if essai or not isinstance(e.reason, ConnectionRefusedError) or not relancer():
                 raise
@@ -115,6 +137,29 @@ def relancer(attente=20):
     return False
 
 
+def colibri_possible():
+    """Vrai si Colibrì peut prendre la suite maintenant : hors jeu, et avec assez de place une fois Qwen parti."""
+    if not colibri.disponible() or secours.initiative.presence()[1]:
+        return False
+    try:
+        rendus = sum(_charges().values())
+    except (OSError, ValueError, KeyError):
+        rendus = 0
+    return colibri.possible(rendus)
+
+
+def qui_repond():
+    """Le modèle de ce PC. S'il a été fermé, on le relance ; s'il ne revient pas, Colibrì prend la suite, hors jeu."""
+    try:
+        return modele_local()
+    except OSError:
+        if relancer():
+            return modele_local()
+        if colibri_possible() and colibri.demarrer(_rendre_la_carte):
+            return colibri.NOM
+        raise
+
+
 def repond():
     try:
         return bool(modele_local())
@@ -125,13 +170,27 @@ def repond():
 def preparer_local():
     """Charge le modèle avant la première question : à froid, il met une dizaine de secondes."""
     try:
-        demander_ollama("generate", {"model": modele_local(), "keep_alive": GARDE, "options": {"num_ctx": 8192}}, 60)
-    except (OSError, ValueError):
+        if modele_local() == colibri.NOM:
+            local(_consigne_du_pc(), "Bonjour.", longueur=1)  # il retient la consigne : la première réponse gagne trois secondes
+        else:
+            demander_ollama("generate", {"model": modele_local(), "keep_alive": GARDE, "options": {"num_ctx": 8192}}, 60)
+    except (OSError, ValueError, RuntimeError):
         pass
+
+
+def reprendre():
+    """Le jeu est fini : Colibrì, long à démarrer, se prépare avant la prochaine question."""
+    if colibri.choisi() and modele_local() == colibri.NOM:
+        preparer_local()
 
 
 def liberer():
     """Rend tout de suite la carte graphique, pour un jeu."""
+    colibri.arreter()
+    _rendre_la_carte()
+
+
+def _rendre_la_carte():
     try:
         for charge in _charges():
             demander_ollama("generate", {"model": charge, "keep_alive": 0}, 5)
@@ -140,21 +199,37 @@ def liberer():
 
 
 def _charges():
+    """{modèle chargé: Mo qu'il occupe sur la carte}"""
     with urllib.request.urlopen(OLLAMA + "ps", timeout=3) as reponse:
-        return [m["name"] for m in json.load(reponse)["models"] if m["name"] in LOCAUX]
+        return {m["name"]: m.get("size_vram", 0) // 2**20 for m in json.load(reponse)["models"] if m["name"] in LOCAUX}
 
 
-def local(consigne, texte, forme=None, delai=40, longueur=700):
+def local(consigne, texte, forme=None, delai=40, longueur=700, image=None, arret=None):
     """Le modèle de ce PC. Il reste prêt vingt minutes, et laisse la carte graphique dès qu'un jeu passe en plein écran."""
     try:
-        modele = modele_local()
+        modele = qui_repond()
         if not modele:
             raise RuntimeError("Aucun modèle local installé")
-        corps = {"model": modele, "stream": False, "think": False, "keep_alive": GARDE, "options": {"num_ctx": 8192, "num_predict": longueur, "temperature": .2},
-                 "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte)}], **({"format": forme} if forme else {})}
-        return demander_ollama("chat", corps, delai)["message"]["content"]
+        corps = {"model": modele, "stream": bool(arret), "think": False, "keep_alive": garde(), "options": {"num_ctx": 8192, "num_predict": longueur, "temperature": .2},
+                 "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte), **({"images": [image]} if image else {})}], **({"format": forme} if forme else {})}
+        return demander_ollama("chat", corps, delai, arret)["message"]["content"]
     except (OSError, ValueError, KeyError) as e:
         raise RuntimeError(f"Modèle local indisponible ({type(e).__name__})") from None
+
+
+def _consigne_du_pc():
+    return (CONSIGNE_EN_LIGNE if colibri.pret() else CONSIGNE_LOCALE) + RAPPEL  # Colibrì, lui, sait agir dans les fenêtres
+
+
+def agir(consigne, texte):
+    """Les prochains gestes dans une fenêtre, choisis par Colibrì sur ce PC, après une courte réflexion : sans elle, il rate la Calculatrice. Il démarre s'il le faut."""
+    if not colibri.pret() and not colibri.demarrer(_rendre_la_carte):
+        raise RuntimeError("Colibrì n'a pas pu démarrer")
+    corps = {"model": colibri.NOM, "think": True, "options": {"num_predict": 4000}, "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte)}]}
+    try:
+        return demander_ollama("chat", corps, 60)["message"]["content"]
+    except (OSError, ValueError, KeyError) as e:
+        raise RuntimeError(f"Colibrì ne répond pas ({type(e).__name__})") from None
 
 
 class Cerveau(jugement.Claude):
@@ -187,18 +262,19 @@ def _sans_promesse(texte):
     return " ".join(gardees)
 
 
-def _verifier_actions(actions, ordre):
+def _verifier_actions(actions, ordre, mains=None):
     """Le petit modèle recopie d'anciennes démarches et se trompe d'année ou de numéro. On ne garde que ce qui vient de la phrase, avec sa date à elle."""
     maintenant = datetime.now()
     derniers = memoire.derniers_echanges(maintenant, nombre=6, tout=True)
     dit = " ".join([ordre, *(texte for qui, texte in derniers if qui == "Untel")])
     cmd = normaliser(ordre)
     parle_de = cmd + (" " + normaliser(" ".join(t for _, t in derniers[-2:])) if OUI.fullmatch(cmd.strip(" .!")) or len(cmd.split()) <= 4 else "")  # « oui », « mets plutôt vingt » : la suite de ce qui vient d'être dit
+    deja_vu = normaliser(" ".join(texte for _, texte in derniers[-4:]))  # « et les miennes ? » après « regarde mon écran »
     question = bool(QUESTION.search(cmd))
     trouve, gardees = dates.lire(normaliser(ordre), maintenant), []
     for a in actions:
         nature, sujet = a["type"], str(a.get("texte") or "")
-        if nature in TROP_RISQUE or nature == "code" and memoire.PARTAGE or nature in INDICES and ordre and not INDICES[nature].search(parle_de):
+        if nature in TROP_RISQUE and not mains or nature == "code" and memoire.PARTAGE or nature in INDICES and ordre and not INDICES[nature].search(f"{parle_de} {deja_vu}" if nature == "regarder" else parle_de):
             continue
         if nature == "ouvrir" and ordre and not OUI.fullmatch(cmd.strip(" .!")) and not INDICES[nature].search(cmd) and not memoire.meme_sujet(sujet, dit):
             continue  # un logiciel dont personne n'a parlé
@@ -241,22 +317,25 @@ def _sans_chiffre(texte, ordre):
     return " ".join(filter(None, gardees))
 
 
-def sur_place(texte, ordre="", leger=None):
-    """L'avis du modèle local, ou du secours en ligne, qui ne reçoit que `leger`. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
+def sur_place(texte, ordre="", leger=None, image=None, arret=None):
+    """L'avis du modèle local, ou du secours en ligne, qui ne reçoit que `leger`, jamais `image`, l'écran de l'utilisateur. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
     if OUI.fullmatch(normaliser(ordre).strip(" .!")):  # il oublie sinon ce qu'il vient de proposer
         dit = next((t for q, t in reversed(memoire.derniers_echanges(datetime.now(), nombre=2, tout=True)) if q == "JARVIS"), "")
         if "?" in dit:
             texte += f"\n\n(Il dit oui à ta question : « {dit} » Fais-le maintenant avec l'action qui convient, sans redemander.)"
 
     def demander(suite="", leger=leger):
-        avis = secours.ou_pc(lambda: jugement.lire(local(CONSIGNE_LOCALE + RAPPEL, texte + suite, AVIS)),
-                             leger and (lambda: {**jugement.lire(secours.demander(CONSIGNE_LOCALE + RAPPEL, leger + suite, AVIS)), "en_ligne": True}))
-        avis["actions"] = _verifier_actions(avis["actions"], ordre)  # d'abord : une action sans rapport ne tient aucune promesse
+        avis = secours.ou_pc(lambda: jugement.lire(local(_consigne_du_pc(), texte + suite, AVIS, image=image, arret=arret)),
+                             leger and (lambda: {**jugement.lire(secours.demander((CONSIGNE_EN_LIGNE if secours.chez_qui() else CONSIGNE_LOCALE) + RAPPEL, leger + suite, AVIS)), "en_ligne": True}))
+        avis["actions"] = _verifier_actions(avis["actions"], ordre, secours.chez_qui() if avis.get("en_ligne") else colibri.pret())  # d'abord : une action sans rapport ne tient aucune promesse
         return avis
     avis = demander()
     if not avis["actions"] and _promet(avis["reponse"]):
         avis = demander(f"\n\n(Tu allais répondre « {avis['reponse']} » sans aucune action : rien ne se serait passé. Mets dans actions celle qui le fait vraiment. "
                         "Si aucune ne convient, réponds autrement, sans rien promettre : un conseil utile, une question, ou l'aveu que tu ne sais pas le faire.)", leger if avis.get("en_ligne") else None)  # pensé sur ce PC, il a pu citer la mémoire : ça ne part pas
+    if METEO_INVENTEE.search(normaliser(avis["reponse"])) and not any(a["type"] == "meteo" for a in avis["actions"]):
+        jour = dates.lire(normaliser(ordre), datetime.now())
+        avis["reponse"], avis["actions"] = "", [{"type": "meteo", "texte": "", "date": jour and jour[0].date().isoformat()}]
     if parle_d_un_droit(ordre):  # la fiche officielle donnera le vrai délai : le sien est souvent faux
         avis["reponse"] = _sans_chiffre(avis["reponse"], ordre) or "Je préfère vérifier avant de te répondre."
     phrases = re.split(r"(?<=[.!?…])\s+", avis["reponse"].strip())

@@ -1,5 +1,6 @@
 """L'oreille de JARVIS : elle écoute sur ce PC et ne retient que ce qui s'adresse à lui."""
 import difflib
+import memoire
 import os
 import re
 from pathlib import Path
@@ -19,6 +20,7 @@ PONCTUATION = " ,.!?:;-"
 # « Mets » et « mais », « lis » et « lit » sont le même son : en tête d'une phrase qui lui est adressée, c'est un ordre.
 SUITE = r"(?=(?:la|le|les|une?|de la|du|des|en|moi)\b|l['’])"
 PAREILS = ((rf"(?:mais|met|m['’]est|main?) {SUITE}(?!.*\b(?:est|sont|était|a|ont|marche|fonctionne)\b)", "mets "), (r"(?:mais|met|m['’]est) (?=\S+(?: \S+)? sur (?:la|ma) (?:télé|tv))", "mets "),
+           (r"me[ts]s? (?=(?:tu|je|il|elle|ils|elles|pourquoi|non|oui|si)\b|j['’]|c['’]|t['’])", "mais "), (r"ta vue(?=\W*$| (?:les?|la|mes|mon|ma|ça|ce|cet|cette|une?|qui|comment)\b)", "t'as vu"),
            (r"(?:lits?|lie?) (?=(?:mes|mon|ma|moi|le|la|les)\b|l['’])", "lis "), (rf"(?:éteint|étain) {SUITE}", "éteins "), (rf"prend {SUITE}", "prends "),
            (r"(ouvre|lance) le blocs?[ -]?(?:notes?|nat|net|not)\b", r"\1 le bloc-notes"),
            (r"t[ée]l[ée]\W*$", "t'es là"),  # dit seul, « télé » n'est pas un ordre : c'est « t'es là ? », cinq fois sur six
@@ -54,12 +56,12 @@ class Oreille:
     def __init__(self):
         self.modele = whisper.WhisperModel(str(LIVRE) if LIVRE.exists() else "small", device="cpu", compute_type="int8", cpu_threads=5)
 
-    def entendre(self, son):
-        """Le texte d'un son (float32, 16 kHz), vide si personne ne parle."""
+    def entendre(self, son, jetons=80):
+        """Le texte d'un son (float32, 16 kHz), vide si personne ne parle. `jetons` : de quoi écrire une quinzaine de secondes de parole."""
         nom = profil.assistant()
         exemples = f"{nom}, allume la télé. {nom}, lis mes mails. {nom}, mets les LED en mode film."  # mesuré avec du bruit : son nom reconnu 90 fois sur 90 au lieu de 66
         segments, _ = self.modele.transcribe(son, language="fr", beam_size=5, temperature=0, condition_on_previous_text=False,
-                                             without_timestamps=True, max_new_tokens=80, initial_prompt=exemples)
+                                             without_timestamps=True, max_new_tokens=jetons, initial_prompt=exemples)
         texte = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.35)
         return "" if INVENTIONS.search(texte) else texte
 
@@ -75,9 +77,9 @@ CONNUS = """t'es là|tu m'entends|allume les LED|allume LED|éteins les LED|éte
 allume la télé|éteins la télé|mets Netflix sur la télé|monte le son de la télé|baisse le son de la télé|coupe le son de la télé|monte le son|baisse le son|coupe le son|remets le son|mets de la musique|pause musique|musique suivante
 lis mes mails|mes mails|mes mails importants|mes rappels|mes démarches|mes rendez-vous|mon agenda|mes comptes|mes jeux Steam|quoi de neuf|les nouvelles|quel temps fait-il|quelle heure est-il|que sais-tu faire|tes commandes|répète
 enregistre ce qui vient de se passer|garde ce moment|fais un clip|clippe ça|filme ma partie|filme mon écran|arrête de filmer|arrête l'enregistrement|prends une capture d'écran|regarde mon écran
-ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|libère la carte graphique|tableau de bord
+ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|coupe tes bruits|remets tes bruits|libère la carte graphique|tableau de bord
 mets-toi à jour|mise à jour|cherche une mise à jour|les nouveautés|les actualités|montre mes comptes|branche mes comptes|gère mes comptes|ouvre le guide|ouvre la liste des commandes|le guide|montre le guide|ouvre le tableau de bord|ouvre gaming guard|comment va le PC|comment va mon PC
-libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi""".replace("\n", "|").split("|")
+libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi|branche mon iPhone|connecte mon iPhone|branche mon téléphone|connecte mon téléphone""".replace("\n", "|").split("|")
 SONS = [(re.compile(motif), son) for motif, son in (
     (r"\b(?:t'es|tes|est|es|et|ai|ait|aies?)\b", lambda m: "te" if m[0][0] == "t" else "e"), (r"['’ -]", " "), (r"ph", "f"), (r"th", "t"), (r"(?<![cs])h", ""), (r"e?aux?\b|e?au", "o"), (r"oi", "wa"), (r"ou", "U"), (r"qu|k|q|c(?=[aouUlr])|c\b", "k"), (r"c(?=[eiy])|ss|ç", "s"),
     (r"(?:ai|ei)(?=n|m)", "i"), (r"ai|ei", "e"), (r"gu(?=[ei])", "G"), (r"g(?=[eiy])", "j"), (r"(?:[ae][nm])(?![aeiouyUnm])", "A"), (r"(?:o[nm])(?![aeiouyUnm])", "O"), (r"(?:[iyu][nm])(?![aeiouyUnm])", "I"), (r"y", "i"),
@@ -93,6 +95,8 @@ def cle(texte):
     return son
 
 
+if not memoire.PARTAGE:  # le choix du cerveau n'existe que chez Untel
+    CONNUS += ["utilise Claude", "utilise Nemotron", "utilise mon PC", "utilise ce PC", "utilise le PC", "utilise Qwen", "utilise Colibrì"]
 CLES = {cle(phrase): phrase for phrase in reversed(CONNUS)}
 SENS = re.compile(r"\b(?:ne|pas|plus|jamais|sans|re?allume|j'\w+|je)\b|\bn'|\d", re.I)
 
@@ -111,6 +115,12 @@ def rapprocher(ordre):
         if not {"ta", "ton"} & set(voulu.split()) - set(nu.lower().split()):  # « ferme la fenêtre » ne parle pas de la sienne
             return voulu
     return ordre
+
+
+def sonne_comme(texte, *phrases):
+    """Vrai si toute la phrase sonne comme l'une d'elles : « Adaccord » vaut « ah d'accord », « les tombés » vaut « laisse tomber »."""
+    entendu = cle(texte)
+    return any(entendu == k or len(k) >= 6 and difflib.SequenceMatcher(None, entendu, k).ratio() >= .85 for k in map(cle, phrases))
 
 
 def appel(texte):

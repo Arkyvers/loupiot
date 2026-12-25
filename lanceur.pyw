@@ -13,6 +13,7 @@ import win32con
 import win32event
 import winerror
 
+import colibri
 import memoire
 import mise_a_jour
 
@@ -71,11 +72,10 @@ if __name__ == "__main__":
         if not memoire.reglage("nom_utilisateur"):
             sys.exit()  # accueil fermé avant la fin : il reviendra
     with open(ICI / "journal.log", "w", encoding="utf-8") as journal:
-        telephone = None if memoire.PARTAGE else lancer(ICI / "jarvis_skydive.py", journal)
         try:
             fini = surveiller(ICI / "jarvis_vocal.py", journal)
         finally:
-            if telephone:
-                telephone.kill()
+            if colibri.disponible():
+                colibri.arreter(force=True)  # même s'il est encore en train de démarrer
     if not fini:
         ctypes.windll.user32.MessageBoxW(None, f"L'assistant s'est arrêté cinq fois de suite.\nLe détail est dans {ICI}\\journal.log", "JARVIS", 0x40010)

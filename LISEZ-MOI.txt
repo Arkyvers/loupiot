@@ -5,6 +5,7 @@ IL FAUT     Windows 10 ou 11 (64 bits), 8 Go de mémoire, un micro, 15 Go libres
             Conseillé : 16 Go de mémoire et une carte NVIDIA de 8 Go. Sans elle, il est lent et comprend moins bien.
 INTERNET    Ta voix et ta mémoire restent sur ce PC. Tes phrases aussi, sauf pendant un jeu si tu branches le secours en ligne. Il va sur Internet pour les images, les vidéos, les nouvelles,
             les fiches de service-public.gouv.fr et les appareils que tu branches. « Mode privé » coupe tout cela.
+TÉLÉPHONE   Dis « branche mon téléphone » : un guide t'aide à le relier à ce PC avec ton propre compte Tailscale, gratuit pour un usage personnel. Rien n'est ouvert avant.
 LIMITES     Il peut se tromper, surtout sur le droit, la santé et l'argent : vérifie. En cas de danger, appelle le 15, le 18 ou le 112.
 
 DÉSINSTALLER  Dans les Paramètres de Windows. Tes comptes branchés sont effacés, et il demande s'il doit effacer aussi sa mémoire.

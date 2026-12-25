@@ -14,6 +14,8 @@ CE_QUI_PART = ("Ce qui part : ce que tu me dis, le son chez Google, mes phrases 
                "Ce qui reste ici : ton écran, tes fichiers, les messages que je lis pour toi et ce que tu dis sans m'appeler. Pour tout garder ici, dis « mode privé ».")
 CE_QUI_PART_SANS_CLAUDE = ("Ce qui part : le son de ce que tu me dis, chez Google, et les phrases que je prononce, chez Microsoft. "
                            "Je réfléchis sur ce PC, sauf pendant un jeu si tu as branché le secours en ligne : ma mémoire, tes fichiers et ton écran y restent. Si tu refuses, tout reste ici, et je t'entends un peu moins bien.")
+CE_QUI_PART_NEMOTRON = ("Ce qui part : le son chez Google, mes phrases chez Microsoft, et chez NVIDIA ce que tu me demandes, avec ton prénom et nos trois derniers échanges en ligne. "
+                        "Ma mémoire, ton agenda, tes mails et ton écran restent ici. Pour tout garder ici, dis « mode privé ».")
 SUR_CE_PC = ", sur ce PC"  # suffixe d'un échange qui ne doit jamais partir chez Claude
 MONTRER = "JARVIS-Untel-montrer"  # signal « montre ta fenêtre », envoyé par lanceur.pyw
 TEMOIN = "JARVIS-Untel"  # objet Windows qui existe tant que JARVIS tourne
@@ -25,8 +27,17 @@ def executer(requete, *valeurs):
         return db.execute(requete, valeurs).fetchall()
 
 
+def perso():
+    """Les cerveaux personnels d'Untel (NVIDIA) : dans sa version, et dans une version partagée seulement s'il y a mis ce réglage lui-même."""
+    return not PARTAGE or reglage("perso") == "oui"
+
+
 def ce_qui_part(avec_claude=None):
-    return CE_QUI_PART if (reglage("claude") == "oui" if avec_claude is None else avec_claude) else CE_QUI_PART_SANS_CLAUDE
+    if avec_claude is None and perso() and reglage("nemotron") == "oui":
+        dit = CE_QUI_PART_NEMOTRON
+    else:
+        dit = CE_QUI_PART if (reglage("claude") == "oui" if avec_claude is None else avec_claude) else CE_QUI_PART_SANS_CLAUDE
+    return dit if PARTAGE else dit + " Une exception : quand tu me demandes du code, ta demande et ce que le code affiche partent chez NVIDIA, donc parfois le contenu d'un fichier."
 
 
 def quand(echeance, maintenant):
@@ -144,7 +155,7 @@ def tout_effacer():
     with closing(local.ouvrir()) as db, db:
         for table in ("carnet", "echanges", "ordres", "presence"):
             db.execute(f"DELETE FROM {table}")
-        db.execute("DELETE FROM reglages WHERE cle NOT IN ('nom_utilisateur','nom_assistant','prive','claude','micro','maj_refusee')")
+        db.execute("DELETE FROM reglages WHERE cle NOT IN ('nom_utilisateur','nom_assistant','prive','claude','micro','maj_refusee','perso','colibri')")
     with closing(local.ouvrir()) as db:
         db.execute("VACUUM")  # sans cela, les phrases effacées restent lisibles dans le fichier
 
@@ -164,6 +175,11 @@ def derniers_echanges(maintenant, nombre=8, heures=12, tout=False):
     lignes = executer("SELECT qui,texte FROM echanges WHERE moment>=? ORDER BY id DESC LIMIT ?",
                        (maintenant - timedelta(hours=heures)).isoformat(), nombre)
     return [(qui.removesuffix(SUR_CE_PC), "[gardé sur le PC]" if qui.endswith(SUR_CE_PC) and not tout else texte) for qui, texte in lignes[::-1]]
+
+
+def echanges_sur_place(maintenant, nombre=8):
+    """Ce que le modèle de ce PC a le droit de relire : tout, car rien n'en sort. Un long mail lu est coupé pour garder de la place."""
+    return [(qui, texte[:300]) for qui, texte in derniers_echanges(maintenant, nombre, tout=True)]
 
 
 def echanges_depuis(numero, nombre=40):

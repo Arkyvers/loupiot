@@ -1,7 +1,9 @@
 """Les petites fenêtres de JARVIS. Elles sortent des yeux, s'en détachent et se posent où l'on veut.
 Programme à part : il reçoit une ligne JSON par carte sur son entrée, et rend une ligne JSON par geste d'Untel."""
+import ctypes
 import json
 import math
+import os
 import random
 import sys
 import threading
@@ -10,7 +12,7 @@ import traceback
 import unicodedata
 
 from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PyQt6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget
 
 try:  # module facultatif : sans lui, la vidéo s'ouvre dans le navigateur ou sur la télé
@@ -19,9 +21,12 @@ try:  # module facultatif : sans lui, la vidéo s'ouvre dans le navigateur ou su
 except ImportError:
     QWebEngineView = None
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # sinon numpy réserve ici 30 Mo par cœur du processeur, pour des calculs qu'on ne fait pas
+import bruits
+
 MARGE, HAUT, TETE = 28, 7, 46
-LARGEURS = {"video": 520, "images": 520, "etapes": 460, "comparatif": 500, "minuteur": 330, "texte": 460, "secret": 440, "comptes": 460, "fenetre": 480, "reveil": 380, "fiche": 540, "jauges": 420, "guide": 560, "liens": 520}
-LUEURS = {"video": "#ff6e6e", "images": "#be82ff", "etapes": "#5abeff", "comparatif": "#6eeba0", "minuteur": "#ffbe46", "texte": "#5abeff", "secret": "#ffbe46", "comptes": "#5abeff", "reveil": "#ffbe46", "fiche": "#5abeff", "jauges": "#6eeba0", "guide": "#be82ff", "liens": "#5abeff", "fenetre": "#5abeff"}
+LARGEURS = {"video": 520, "images": 520, "etapes": 460, "comparatif": 500, "minuteur": 330, "texte": 460, "secret": 440, "comptes": 460, "fenetre": 480, "reveil": 380, "fiche": 540, "jauges": 420, "guide": 560, "liens": 520, "telephone": 520}
+LUEURS = {"video": "#ff6e6e", "images": "#be82ff", "etapes": "#5abeff", "comparatif": "#6eeba0", "minuteur": "#ffbe46", "texte": "#5abeff", "secret": "#ffbe46", "comptes": "#5abeff", "reveil": "#ffbe46", "fiche": "#5abeff", "jauges": "#6eeba0", "guide": "#be82ff", "liens": "#5abeff", "fenetre": "#5abeff", "telephone": "#5abeff"}
 STYLE = """* { color: white; font-family: 'Segoe UI Variable Text', 'Segoe UI'; font-size: 14px; background: transparent; }
 QPushButton { background: #1f1f23; border-radius: 17px; padding: 8px 16px; font-weight: 600; } QPushButton:hover { background: #38383f; } QPushButton:pressed { background: #505058; }
 QPushButton:focus { border: 2px solid #5abeff; } QPushButton#clair { background: white; color: black; } QPushButton#clair:hover { background: #dcdce2; }
@@ -35,6 +40,26 @@ QPlainTextEdit#detail { font-family: Consolas; font-size: 12px; background: blac
 QPlainTextEdit#detail:focus { border-color: #38383f; } QLabel#gris { color: #a8a8b0; font-size: 12px; } QLabel#section { color: #be82ff; font-size: 12px; font-weight: 600; } QPushButton#lien { text-align: left; border-radius: 16px; padding: 11px 14px; background: #131316; font-weight: 400; } QPushButton#lien:hover { background: #26262c; } QPushButton#eteint { color: #8d8d96; background: #131316; } QPushButton#coupe { color: #ff8a80; background: #2a1616; } QPushButton#envoi { background: white; color: black; border-radius: 20px; padding: 0; font-size: 19px; } QPushButton#envoi:hover { background: #dcdce2; }
 QScrollArea { border: none; } QScrollBar:vertical { width: 6px; } QScrollBar::handle:vertical { background: #38383f; border-radius: 3px; min-height: 30px; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: black; }
 QMenu { background: black; border: 1px solid #38383f; border-radius: 18px; padding: 7px; } QMenu::item { border-radius: 12px; padding: 9px 20px; } QMenu::item:selected { background: #26262c; }"""
+
+
+def animations_permises():
+    """« Afficher les animations » dans les réglages de Windows : certains les coupent, parce qu'elles leur donnent le tournis."""
+    oui = ctypes.c_int(1)
+    ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(oui), 0)
+    return bool(oui.value)
+
+
+def main_appuyee():
+    """Le bouton de la souris est-il vraiment enfoncé ? Pendant que Windows déplace une fenêtre, Qt ne le voit plus."""
+    u = ctypes.windll.user32
+    return bool(u.GetAsyncKeyState(2 if u.GetSystemMetrics(23) else 1) & 0x8000)  # 23 : souris de gaucher
+
+
+def cote(widget):
+    """D'où vient son bruit : de -1, tout à gauche de l'écran, à 1."""
+    ecran = QApplication.primaryScreen().geometry()
+    x = widget.mapToGlobal(QPoint(widget.width() // 2, 0)).x()
+    return max(-1.0, min(1.0, (x - ecran.center().x()) / (ecran.width() / 2))) * .7
 
 
 def dire(**geste):
@@ -82,15 +107,17 @@ class Rythme(QObject):
 
 
 class Animation:
-    def __init__(self, depuis, vers, duree, courbe, pas, fin):
-        self.depuis, self.vers, self.duree, self.courbe, self.pas, self.fin, self.debut = depuis, vers, duree, QEasingCurve(courbe), pas, fin, None
+    def __init__(self, depuis, vers, duree, courbe, pas, fin, bruit):
+        self.depuis, self.vers, self.duree, self.courbe, self.pas, self.fin, self.bruit, self.debut = depuis, vers, duree, QEasingCurve(courbe), pas, fin, bruit, None
         pas(depuis)
         Animation.rythme = getattr(Animation, "rythme", None) or Rythme()
         self.rythme.ajouter(self)
 
     def avancer(self, maintenant):
         if self.debut is None:
-            self.debut = maintenant  # le chrono part à la première image : une préparation lente ne fait rien sauter
+            self.debut = maintenant  # le chrono part à la première image : une préparation lente ne fait rien sauter, et le bruit part avec lui
+            if self.bruit:
+                bruits.jouer(*self.bruit)
         t = min(1.0, (maintenant - self.debut) * 1000 / self.duree)
         try:
             self.pas(melange(self.depuis, self.vers, self.courbe.valueForProgress(t)))
@@ -106,8 +133,145 @@ class Animation:
             self.rythme.vivantes.remove(self)
 
 
-def anime(depuis, vers, duree, courbe, pas, fin=None):
-    return Animation(depuis, vers, duree, courbe, pas, fin)
+def anime(depuis, vers, duree, courbe, pas, fin=None, bruit=None):
+    return Animation(depuis, vers, duree, courbe, pas, fin, bruit)
+
+
+class Ballant:
+    """Ce que fait une fenêtre qui se déplace, tirée à la main ou toute seule : le point tenu reste sous la main, le reste suit avec un temps de retard, comme de l'encre, puis se pose en se balançant.
+    Un souffle suit sa vitesse et passe de gauche à droite avec elle. Lancée, elle glisse encore un peu, et rebondit au bord de l'écran."""
+    RAIDEUR, FREIN, TRAINE, PLEIN = 300.0, 10.0, 3.2, 2400.0  # un ressort à trois battements par seconde ; PLEIN : pixels par seconde à toute allure
+    LARGE = 20.0  # elle ne traîne jamais de plus : sa lueur sortirait du cadre
+    LANCER, GLISSE = 650.0, .15  # au-dessus de cette vitesse elle est lancée ; secondes pour ralentir
+
+    def __init__(self, carte, ancre, tenue):
+        self.carte, self.ancre, self.tenue, self.image, self.partie, self.libre = carte, ancre, tenue, None, False, None
+        self.place, self.vitesse, self.retard, self.elan = QPointF(carte.pos()), QPointF(), QPointF(), QPointF()
+        self.debut = self.avant = None
+        self.leve, self.sens, self.virages, self.prise, self.suit = 0.0, 0.0, [], None, False  # prise : où la souris la tient
+        carte.a1.rythme.ajouter(self)
+
+    def avancer(self, maintenant):
+        try:
+            self._avancer(maintenant)
+        except RuntimeError:  # la fenêtre vient d'être détruite
+            self.stop()
+
+    def _avancer(self, maintenant):
+        if self.avant is None:
+            self.debut = self.avant = maintenant
+            return
+        dt, self.avant = max(.001, min(.05, maintenant - self.avant)), maintenant
+        if self.tenue and not main_appuyee():
+            self.lacher()
+        if self.tenue and self.prise is not None:
+            self._suivre_la_main()
+        if self.libre:
+            self._filer(dt)
+        place = QPointF(self.carte.pos())
+        if place != self.place and not self.partie:
+            self.partie = True
+            if self.tenue:
+                bruits.jouer("prend", 1, cote(self.carte))
+            self.figer()
+        self.vitesse += ((place - self.place) / dt - self.vitesse) * (1 - math.exp(-dt / .035))
+        self.place = place
+        allure = math.hypot(self.vitesse.x(), self.vitesse.y())
+        tire = self.vitesse * (math.tanh(allure / self.PLEIN) * self.PLEIN / allure if allure > 1 else 1.0)  # un geste très vif ne la déchire pas
+        for _ in range(3):  # trois petits pas : le ressort reste stable même si une image a du retard
+            self.elan += (self.retard * -self.RAIDEUR - self.elan * self.FREIN - tire * self.TRAINE) * (dt / 3)
+            self.retard += self.elan * (dt / 3)
+        self.leve += (float(self.tenue and self.partie) - self.leve) * (1 - math.exp(-dt / .06))
+        if abs(self.vitesse.x()) > 700 and self.vitesse.x() * self.sens <= 0:  # secouée, la tête lui tourne
+            self.sens, self.virages = self.vitesse.x(), [v for v in self.virages if maintenant - v < 1.3] + [maintenant]
+            if len(self.virages) >= 6:
+                self.carte.vertige = time.monotonic() + 1.6
+        balance = math.hypot(self.elan.x(), self.elan.y())
+        bruits.souffler(self, min(1.0, allure / self.PLEIN + balance / 2200) if self.partie else 0, cote(self.carte))
+        self.carte.update()
+        if not self.tenue and not self.libre and maintenant - self.debut > .2 and allure < 12 and balance < 9 and math.hypot(self.retard.x(), self.retard.y()) < .4:
+            self.stop()
+            self.carte._reposer()
+
+    def _suivre_la_main(self):
+        """Elle avance en même temps qu'elle ondule, une fois par image : tenue par Windows, elle bougerait entre deux de nos images et tremblerait."""
+        souris = QPointF(QCursor.pos())
+        self.suit = self.suit or (souris - self.place - self.prise).manhattanLength() >= 4  # un clic qui tremble n'est pas un geste
+        if self.suit:
+            self.carte.move((souris - self.prise).toPoint())
+
+    def lacher(self):
+        if not self.tenue:
+            return
+        self.tenue, allure = False, math.hypot(self.vitesse.x(), self.vitesse.y())
+        if allure > self.LANCER and animations_permises():
+            self.libre, self.exact = QPointF(self.vitesse), QPointF(self.carte.pos())
+        elif self.partie:
+            bruits.jouer("pose", min(1.0, .5 + allure / 900), cote(self.carte))
+
+    def _filer(self, dt):
+        """Elle continue sur sa lancée, sans jamais sortir de l'écran où on l'a lâchée."""
+        c, milieu = self.carte, self.carte.frameGeometry().center()
+        g = (QApplication.screenAt(milieu) or QApplication.primaryScreen()).availableGeometry()
+        self.libre *= math.exp(-dt / self.GLISSE)
+        self.exact += self.libre * dt
+        for lire, poser, mini, maxi in ((QPointF.x, QPointF.setX, g.left() - MARGE + 6, g.right() - MARGE - c.l - 6), (QPointF.y, QPointF.setY, g.top() - HAUT + 6, g.bottom() - HAUT - c.h - 6)):
+            v, dedans = lire(self.libre), max(mini, min(maxi, lire(self.exact)))
+            if mini < maxi and dedans != lire(self.exact):
+                poser(self.exact, dedans)
+                if abs(v) > 120:
+                    bruits.jouer("bord", min(1.0, .3 + abs(v) / 1600), cote(c))
+                poser(self.libre, -.32 * v)
+        c.move(self.exact.toPoint())
+        if math.hypot(self.libre.x(), self.libre.y()) < 30:
+            self.libre = None
+            bruits.jouer("pose", .5, cote(c))
+
+    def figer(self):
+        """Une image de toute la carte, lueur comprise : c'est elle qui ondule. Le vrai contenu attend hors du cadre, sans perdre le clavier."""
+        c = self.carte
+        if not self.partie or QWebEngineView and c.findChildren(QWebEngineView) or not animations_permises():  # une vidéo ne se photographie pas : elle se déplace d'un bloc
+            return
+        contenu, echelle = photographier(c.corps), QApplication.primaryScreen().devicePixelRatio()
+        self.image = QPixmap(int(c.width() * echelle), int(c.height() * echelle))
+        self.image.setDevicePixelRatio(echelle)
+        self.image.fill(Qt.GlobalColor.transparent)
+        p = QPainter(self.image)
+        poser_lueur(p, c.forme, lueur(c.lueur))
+        p.drawPixmap(c.forme.topLeft(), contenu)
+        p.end()
+        c.clip.move(-5000, 0)
+
+    def decalage(self, y):
+        """De combien ce point de la carte traîne derrière la main : plus il en est loin, plus il est en retard."""
+        loin = abs(y - self.ancre.y()) / max(1.0, self.ancre.y(), self.carte.height() - self.ancre.y())
+        return self.LARGE * math.tanh(self.retard.x() / self.LARGE) * loin ** 1.5
+
+    def peindre(self, p):
+        """L'image en bandes penchées, bout à bout : ensemble elles font une courbe."""
+        large, haut, ancre, e = self.carte.width(), self.carte.height(), self.ancre, self.image.devicePixelRatio()
+        grand, loin = 1 + .012 * self.leve, max(1.0, ancre.y(), haut - ancre.y())
+        etire = max(-5.0 * loin / max(1.0, ancre.y()), self.LARGE * math.tanh(self.retard.y() / self.LARGE)) / loin  # sept pixels seulement au-dessus d'elle
+
+        def source(y):
+            ecart = (y - ancre.y()) / grand
+            return ancre.y() + ecart / (1 + etire * (1 if ecart > 0 else -1))
+        bords = sorted({round(haut * k / 14) for k in range(15)} | {max(0, min(haut, round(ancre.y())))})
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # des bords de bande nets se touchent ; lissés, ils laisseraient des rayures
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        for y0, y1 in zip(bords, bords[1:]):
+            s0, s1 = source(y0), source(y1)
+            d0, d1 = self.decalage(s0), self.decalage(s1)
+            penche = (d1 - d0) / (y1 - y0)
+            p.setTransform(QTransform(grand, 0, penche, 1, ancre.x() * (1 - grand) + d0 - penche * y0, 0))
+            p.drawPixmap(QRectF(0, y0, large, y1 - y0), self.image, QRectF(0, s0 * e, large * e, (s1 - s0) * e))
+        p.restore()
+
+    def stop(self):
+        bruits.souffler(self, 0)
+        if self in self.carte.a1.rythme.vivantes:
+            self.carte.a1.rythme.vivantes.remove(self)
 
 
 class Bouton(QPushButton):
@@ -119,16 +283,16 @@ class Bouton(QPushButton):
         self.clicked.connect(lambda: action())
         self.fond, self.encre, self.appui, self.dessus, self.clavier = QColor(TEINTES[nom][0]), QColor(TEINTES[nom][2]), 0.0, False, False
         self.a, self.b = None, None
-        self.pressed.connect(lambda: self._appuyer(1.0, 70))
-        self.released.connect(lambda: self._appuyer(0.0, 260))
+        self.pressed.connect(lambda: self._appuyer(1.0, 70, "appui"))
+        self.released.connect(lambda: self._appuyer(0.0, 260, "relache"))
 
-    def _appuyer(self, vers, duree):
+    def _appuyer(self, vers, duree, bruit):
         def pas(v):
             self.appui = v
             self.update()
         if self.b:
             self.b.stop()
-        self.b = anime(self.appui, vers, duree, QEasingCurve.Type.OutCubic if vers else QEasingCurve.Type.OutBack, pas)
+        self.b = anime(self.appui, vers, duree, QEasingCurve.Type.OutCubic if vers else QEasingCurve.Type.OutBack, pas, bruit=(bruit, 1, cote(self)))
 
     def teinter(self, duree=150):
         fond, survol, encre = TEINTES[self.objectName()]
@@ -152,6 +316,8 @@ class Bouton(QPushButton):
 
     def enterEvent(self, e):
         self.dessus = True
+        if self.isEnabled():
+            bruits.jouer("survol", 1, cote(self))
         self.teinter()
 
     def leaveEvent(self, e):
@@ -186,6 +352,10 @@ def bouton(contenu, action, nom=""):
     b = QPushButton(contenu)
     b.setObjectName(nom)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # le contour bleu ne sert qu'au clavier
+    b.pressed.connect(lambda: bruits.jouer("appui", 1, cote(b)))
+    if nom != "etape":  # cocher une étape a son propre bruit
+        b.released.connect(lambda: bruits.jouer("relache", 1, cote(b)))
     b.clicked.connect(lambda: action())
     return b
 
@@ -235,7 +405,8 @@ def _halo(p, r, rayon, couleur, force):
 def poser_lueur(p, r, dessin):
     """Étire les bords et le centre, jamais les coins."""
     dehors, e, cote = r.adjusted(-20, -20, 20, 20), dessin.devicePixelRatio(), dessin.width() / dessin.devicePixelRatio()
-    xs, ys = (dehors.x(), dehors.x() + COIN, dehors.right() - COIN, dehors.right()), (dehors.y(), dehors.y() + COIN, dehors.bottom() - COIN, dehors.bottom())
+    net = lambda v: round(v * e) / e  # deux morceaux qui se touchent au milieu d'un point laisseraient voir un trait entre eux
+    xs, ys = (dehors.x(), net(dehors.x() + COIN), net(dehors.right() - COIN), dehors.right()), (dehors.y(), net(dehors.y() + COIN), net(dehors.bottom() - COIN), dehors.bottom())
     zs = (0, COIN, cote - COIN, cote)
     for i in range(3):
         for j in range(3):
@@ -283,6 +454,7 @@ class Carte(QWidget):
         self.setStyleSheet(STYLE)
         self.c, self.fermee, self.detachee, self.yeux, self.cligne, self.finie = contenu, fermee, False, 0.0, time.monotonic() + 2, False
         self.lueur, self.force, self.cliche, self.opacite, self.regard = QColor(LUEURS[contenu["forme"]]), 1.0, None, 0.0, [0.0, 0.0, 1.0]
+        self.ballant, self.rangs, self.entree, self.vertige = None, [], 0.0, 0.0  # rangs : les lignes du contenu, qui arrivent l'une après l'autre
         self.l = LARGEURS[contenu["forme"]]
         self.clip = QWidget(self)
         self.corps = QWidget(self.clip)
@@ -313,7 +485,7 @@ class Carte(QWidget):
         self._former(self.depart)
         self.show()
         # La hauteur suit la largeur avec un léger retard : la carte coule vers le bas au lieu de grossir d'un bloc
-        self.a1 = anime(0.0, 1.0, 460, QEasingCurve.Type.Linear, self._ouvrir, self._ouverte)
+        self.a1 = anime(0.0, 1.0, 460, QEasingCurve.Type.Linear, self._ouvrir, self._ouverte, ("ouvre", 1, cote(self)))
         self.oeil = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer, timeout=self._regarder)
 
     def _photographier(self):
@@ -322,6 +494,9 @@ class Carte(QWidget):
         self.corps.layout().activate()
         self.cliche = photographier(self.corps)
         self.clip.hide()
+        pile = self.corps.layout()
+        bords = [0, *(max(0, pile.itemAt(k).geometry().top() - pile.spacing() // 2) for k in range(1, pile.count())), self.corps.height()]
+        self.rangs = [(a, b) for a, b in zip(bords, bords[1:]) if b > a]
 
     def _ouvrir(self, t):
         rebond = QEasingCurve(QEasingCurve.Type.OutBack)
@@ -330,12 +505,12 @@ class Carte(QWidget):
         d, a = self.depart, self.arrivee
         l, h = d.width() + (a.width() - d.width()) * x, d.height() + (a.height() - d.height()) * y
         self._former(QRectF(a.center().x() - l / 2, HAUT, l, h))
-        self.opacite = max(0, min(1, (t - .25) / .55))
+        self.entree = t
 
     def _ouverte(self):
         self._former(self.arrivee)
         self.clip.show()
-        self.cliche = None
+        self.cliche, self.entree, self.opacite = None, 1.0, 1.0
         self.update()
 
     def _former(self, r):
@@ -348,26 +523,39 @@ class Carte(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r, rayon = self.forme, min(28.0, self.forme.height() / 2)
+        if self.ballant and self.ballant.image:
+            self.ballant.peindre(p)
+            self._yeux(p, self.ballant.decalage(r.y() + 24))
+            return
         if r.height() >= 60 and r.width() >= 60:
             p.setOpacity(1.0)
             poser_lueur(p, r, lueur(self.lueur))
         else:
             _halo(p, r, rayon, self.lueur, self.force)
-        if self.cliche and self.opacite:
-            chemin = QPainterPath()
+        if self.cliche and (self.entree < 1 or self.opacite):
+            chemin, e = QPainterPath(), self.cliche.devicePixelRatio()
             chemin.addRoundedRect(r, rayon, rayon)
             p.save()
             p.setClipPath(chemin)
-            p.setOpacity(self.opacite)
-            p.drawPixmap(QPointF(r.center().x() - self.l / 2, r.y() + 14 * (1 - self.opacite)), self.cliche)
+            pas = min(.07, .36 / max(1, len(self.rangs) - 1))
+            for k, (haut, bas) in enumerate(self.rangs):
+                part = max(0.0, min(1.0, (self.entree - .2 - pas * k) / .42)) if self.entree < 1 else self.opacite
+                p.setOpacity(part)
+                p.drawPixmap(QPointF(r.center().x() - self.l / 2, r.y() + haut + 18 * (1 - part) ** 2), self.cliche, QRectF(0, haut * e, self.l * e, (bas - haut) * e))
             p.restore()
-        if self.yeux:  # détachée, la carte a ses propres yeux
-            x, y, ouvert = self.regard
-            h = max(1.6, 14 * self.yeux * ouvert)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("white"))
-            for cote in (0, 19):
-                p.drawRoundedRect(QRectF(r.x() + 20 + cote + x, r.y() + 24 + y - h / 2, 9.5, h), min(4.7, h / 2), min(4.7, h / 2))
+        self._yeux(p)
+
+    def _yeux(self, p, decale=0.0):
+        """Détachée, la carte a ses propres yeux. Ils s'ouvrent l'un après l'autre."""
+        if not self.yeux:
+            return
+        x, y, ouvert = self.regard
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("white"))
+        for cote_droit in (0, 1):
+            h = max(1.6, 14 * max(0.0, min(1.15, self.yeux * 1.5 - .5 * cote_droit)) * ouvert)
+            p.drawRoundedRect(QRectF(self.forme.x() + 20 + 19 * cote_droit + x + decale, self.forme.y() + 24 + y - h / 2, 9.5, h), min(4.7, h / 2), min(4.7, h / 2))
 
     def _regarder(self):
         """Les yeux glissent vers la souris et clignent en douceur. Rien n'est redessiné s'ils ne bougent pas."""
@@ -377,6 +565,10 @@ class Carte(QWidget):
         if maintenant > self.cligne + .13:
             self.cligne = maintenant + (.2 if random.random() < .15 else random.uniform(2.2, 6))
         but = (souris.x() / loin * min(3, loin / 60), souris.y() / loin * min(2.5, loin / 60), 0.0 if 0 <= maintenant - self.cligne else 1.0)
+        if maintenant < self.vertige:
+            but = 4.5 * math.cos(maintenant * 11), 3.5 * math.sin(maintenant * 11), .75
+        elif self.ballant and self.ballant.partie:  # emportée, elle ouvre de grands yeux
+            but = *but[:2], max(but[2], .9) + .35 * min(1.0, math.hypot(self.ballant.vitesse.x(), self.ballant.vitesse.y()) / Ballant.PLEIN)
         avant = list(self.regard)
         self.regard = [a + (b - a) * v for a, b, v in zip(self.regard, but, (.18, .18, .38))]
         if max(abs(a - b) for a, b in zip(avant, self.regard)) > .01:
@@ -389,31 +581,70 @@ class Carte(QWidget):
         self.poser.hide()
         self.fermee(self, garder=True)
         self.oeil.start()
-        self.a3 = anime(0.0, 1.0, 380, QEasingCurve.Type.OutBack, self._naitre)
+        self.a3 = anime(0.0, 1.0, 380, QEasingCurve.Type.OutBack, self._naitre, bruit=("detache", 1, cote(self)))
         if not glisser:  # elle glisse à droite, pour laisser la place sous les yeux
             Carte.posees = (Carte.posees + 1) % 5
             ecran = QApplication.primaryScreen().availableGeometry()
             but = QPoint(ecran.right() - self.width() - 10, min(ecran.y() + 60 + 46 * Carte.posees, ecran.bottom() - self.height()))
+            self.tirer(QPointF(self.width() / 2, HAUT + TETE / 2), tenue=False)
             self.a4 = anime(QPointF(self.pos()), QPointF(but), 520, QEasingCurve.Type.OutBack, lambda q: self.move(q.toPoint()))
 
     def _naitre(self, v):
         self.yeux = max(0.01, v)
         self.update()
 
+    def tirer(self, ancre, tenue=True):
+        """À partir d'ici, tout ce qui la déplace la fait onduler."""
+        if self.cliche and not self.finie:  # attrapée pendant qu'elle s'ouvre : elle finit d'un coup
+            self.a1.stop()
+            self._ouverte()
+        avant, self.ballant = self.ballant, Ballant(self, ancre, tenue)
+        if avant:
+            avant.stop()
+            if avant.partie:  # rattrapée au vol : elle garde son élan
+                self.ballant.retard, self.ballant.elan, self.ballant.partie = avant.retard, avant.elan, True
+                self.ballant.figer()
+                bruits.jouer("prend", 1, cote(self))
+
+    def _reposer(self):
+        """Le vrai contenu reprend sa place."""
+        self.ballant = None
+        self.clip.setGeometry(self.forme.toRect())
+        self.update()
+
+    def actualiser(self):
+        """Son contenu vient de changer pendant qu'elle ondule : on refait l'image."""
+        if self.ballant:
+            self.ballant.figer()
+
     def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton and not self.finie:
             self.detacher(glisser=True)  # la tirer suffit à la détacher
-            self.windowHandle().startSystemMove()
+            if getattr(self, "a4", None):
+                self.a4.stop()
+            self.tirer(e.position())
+            if main_appuyee() and len({ecran.devicePixelRatio() for ecran in QApplication.screens()}) == 1:
+                self.ballant.prise = e.globalPosition() - QPointF(self.pos())
+            else:  # au doigt, ou entre deux écrans de zooms différents, Windows s'en sort mieux
+                self.windowHandle().startSystemMove()
+
+    def mouseReleaseEvent(self, e):
+        if self.ballant:
+            self.ballant.lacher()
 
     def fermer(self):
         if self.finie:
             return
         self.finie = True
         self.fermee(self)
+        if self.ballant:
+            self.ballant.stop()
+            self._reposer()
         self.a1.stop()
         if not self.cliche:
             self._photographier()
-        debut, but, voile = QRectF(self.forme), self._sortie(), self.opacite
+        debut, but, voile = QRectF(self.forme), self._sortie(), self.opacite if self.entree >= 1 else max(0.0, self.entree * 1.25 - .25)
+        self.entree = 1.0
 
         def pas(t):
             self._former(QRectF(*(getattr(debut, n)() + (getattr(but, n)() - getattr(debut, n)()) * t for n in ("x", "y", "width", "height"))))
@@ -422,7 +653,7 @@ class Carte(QWidget):
             if self.detachee:
                 self.yeux = max(0.0, 1 - t * 2)
                 self.setWindowOpacity(1 - t ** 3)
-        self.a2 = anime(0.0, 1.0, 280, QEasingCurve.Type.InOutCubic, pas, self._partir)
+        self.a2 = anime(0.0, 1.0, 280, QEasingCurve.Type.InOutCubic, pas, self._partir, ("ferme", 1, cote(self)))
 
     def _sortie(self):
         """Où la carte se replie : dans les yeux, ou sur elle-même si elle vivait ailleurs."""
@@ -455,6 +686,17 @@ class Carte(QWidget):
                 g.addWidget(Image(f, (l - 6 * (len(F) - 1)) // len(F), 246, ouvrir), 0, k)
         pile.addLayout(g)
         pile.addWidget(texte(self.c["credit"], "doux"))
+
+    def _telephone(self, pile):
+        """Un pas du branchement du téléphone : où on en est, quoi faire, et le bouton qui y mène. La suite arrive toute seule."""
+        ou = texte("●  " * self.c["pas"] + "○  " * (4 - self.c["pas"]) + f"Étape {self.c['pas']} sur 4", "doux")
+        ou.setStyleSheet("color: #5abeff; font-size: 13px;")
+        pile.insertWidget(1, ou)
+        if self.c.get("image"):
+            pile.addWidget(Image(self.c["image"], self.l - 32, 246))
+        pile.addWidget(texte(self.c["texte"]))
+        if self.c["boutons"]:
+            self._rang(pile, *(bouton(b["texte"], (lambda lien=b["lien"]: self._ouvrir_page(lien)) if b.get("lien") else (lambda quoi=b["quoi"]: dire(geste="telephone", quoi=quoi)), "" if k else "clair") for k, b in enumerate(self.c["boutons"])))
 
     def _video(self, pile):
         l, h, adresse = self.l - 32, (self.l - 32) * 9 // 16, "https://www.youtube.com/watch?v=" + self.c["id"]
@@ -489,6 +731,7 @@ class Carte(QWidget):
         def cocher(k):
             faits = [b.property("etat") == "fait" for b in boutons]
             faits[k] = not faits[k]
+            bruits.jouer(f"coche{min(sum(faits) - 1, 5)}" if faits[k] else "decoche", 1, cote(boutons[k]))  # une note plus haute à chaque étape faite
             la = next((i for i, f in enumerate(faits) if not f), None)
             for i, b in enumerate(boutons):
                 b.setProperty("etat", "fait" if faits[i] else "la" if i == la else "")
@@ -529,20 +772,20 @@ class Carte(QWidget):
         pile.addLayout(rang)
 
     def _comptes(self, pile):
-        """Un compte par ligne : son état, et un bouton pour le brancher ou le débrancher."""
+        """Un compte par ligne : son état, et un bouton pour le brancher ou le débrancher. Un micro ou un casque : `etat` et `bouton` remplacent ces mots."""
         for compte in self.c["comptes"]:
             ligne = QWidget(objectName="colonne")
             ligne.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
             rang, mots = QHBoxLayout(ligne), QVBoxLayout()
             rang.setContentsMargins(16, 10, 12, 10)
             mots.setSpacing(1)
-            etat = texte(" · ".join(filter(None, ("● Branché" * compte["branche"], compte["detail"]))), "doux")
+            etat = texte(" · ".join(filter(None, (f"● {compte.get('etat', 'Branché')}" * compte["branche"], compte["detail"]))), "doux")
             etat.setStyleSheet(f"color: {'#6eeba0' if compte['branche'] else '#a8a8b0'}; font-size: 12px;")
             mots.addWidget(texte(compte["titre"], "nom"))
             mots.addWidget(etat)
             rang.addLayout(mots, 1)
             choix = compte.get("choix")  # la ligne ouvre une liste de marques
-            rang.addWidget(bouton("Choisir" if choix else "Débrancher" if compte["branche"] else "Brancher", lambda c=compte: dire(geste="compte", nom=c["nom"], brancher=bool(c.get("choix")) or not c["branche"]), "" if compte["branche"] else "clair"))
+            rang.addWidget(bouton(compte.get("bouton") or "Choisir" if choix or compte.get("bouton") else "Débrancher" if compte["branche"] else "Brancher", lambda c=compte: dire(geste="compte", nom=c["nom"], brancher=bool(c.get("choix")) or not c["branche"]), "" if compte["branche"] else "clair"))
             pile.addWidget(ligne)
         pile.addWidget(texte(self.c.get("note", ""), "doux"))
 
@@ -612,6 +855,7 @@ class Carte(QWidget):
                     j.aller(place.percent, f"{place.free / 2**30:.0f} Go libres")
                 except OSError:
                     j.aller(0, "illisible")
+            self.actualiser()
         noms = {}
         for p in psutil.process_iter(["name", "memory_info"]):
             if p.info["memory_info"] and p.info["name"]:
@@ -619,6 +863,7 @@ class Carte(QWidget):
                 noms[nom] = noms.get(nom, 0) + p.info["memory_info"].rss
         gourmands.setText("Les plus gourmands en mémoire : " + ", ".join(f"{n} {t / 2**30:.1f} Go".replace(".", ",") for n, t in sorted(noms.items(), key=lambda x: -x[1])[:4]))
         lire()
+        QTimer.singleShot(250, lambda: bruits.jouer("jauge"))  # quand elles apparaissent
         self.horloge = QTimer(self, interval=2000, timeout=lire)
         self.horloge.start()
 
@@ -673,6 +918,9 @@ class Carte(QWidget):
         def tic():
             self.reste -= 1
             montrer()
+            self.actualiser()
+            if 0 < self.reste <= 3:
+                bruits.jouer("compte", 1, cote(self))
             if self.reste <= 0:
                 self.horloge.stop()
                 dire(geste="minuteur fini", titre=self.c["titre"])
@@ -738,6 +986,7 @@ class Reveil(Carte):
 
     def _respirer(self):
         self.lueur = melange(QColor("#6b4a12"), QColor("#ffbe46"), round((.5 + .5 * math.sin(time.monotonic() * 2.6)) * 9) / 9)
+        self.actualiser()
         self.update()
 
     def repondre(self, quoi):
@@ -821,7 +1070,7 @@ class Bulle(QWidget):
         self.layout().activate()
         self.cliche = photographier(self.mots)
         self.mots.hide()
-        self.a = anime(0.0, 1.0, 300, QEasingCurve.Type.OutBack, self._grandir, self._finir)
+        self.a = anime(0.0, 1.0, 300, QEasingCurve.Type.OutBack, self._grandir, self._finir, (self.qui,))
 
     def _grandir(self, t):
         self.t = t
@@ -1009,6 +1258,7 @@ class Fenetre(Carte):
 
             def pas(t):
                 self.lueur = melange(depart, but, round(t * 10) / 10)  # dix teintes suffisent, et chacune est gardée
+                self.actualiser()
                 self.update()
             self.a7 = anime(0.0, 1.0, 320, QEasingCurve.Type.Linear, pas)
 
@@ -1045,13 +1295,13 @@ class Curseur(QWidget):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.teinte, self.mot, self.onde, self.elan, self.angle, self.taille = QColor(self.TEINTES[numero % 3]), "", 0.0, 0.0, 0.0, 0.0
+        self.teinte, self.mot, self.onde, self.elan, self.angle, self.taille, self.note = QColor(self.TEINTES[numero % 3]), "", 0.0, 0.0, 0.0, 0.0, numero % 3
         self.dessin = self._dessiner(self.teinte)
         self.resize(260, 90)
         self.point = QPointF(x, y)
         self.move(int(x) - 40, int(y) - 40)
         self.show()
-        self.c = anime(0.0, 1.0, 240, QEasingCurve.Type.OutBack, self._grandir)
+        self.c = anime(0.0, 1.0, 240, QEasingCurve.Type.OutBack, self._grandir, bruit=(f"nait{self.note}", 1, cote(self)))
 
     def _grandir(self, v):
         self.taille = v
@@ -1061,7 +1311,7 @@ class Curseur(QWidget):
         """Il retourne dans les yeux en rapetissant."""
         self.aller(x, y, False, "")
         self.c.stop()
-        self.c = anime(self.taille, 0.0, 300, QEasingCurve.Type.InCubic, self._grandir, self.deleteLater)
+        self.c = anime(self.taille, 0.0, 300, QEasingCurve.Type.InCubic, self._grandir, self.deleteLater, ("rentre", 1, cote(self)))
 
     @staticmethod
     def _dessiner(teinte):
@@ -1106,17 +1356,19 @@ class Curseur(QWidget):
             self.elan += (min(1.0, math.hypot(v.x(), v.y()) * cadence / 60) - self.elan) * .35
             self.angle += (max(-14.0, min(14.0, v.x() * cadence * .5)) - self.angle) * .3  # il se penche dans le virage
             self.move(int(self.point.x()) - 40, int(self.point.y()) - 40)
+            bruits.souffler(self, .45 * self.elan, cote(self))
             self.update()
 
         def arrive():
             elan, angle = self.elan, self.angle
+            bruits.souffler(self, 0)
 
             def poser(t):
                 self.elan, self.angle = elan * (1 - t), angle * (1 - t)
                 self.update()
             self.d = anime(0.0, 1.0, 220, QEasingCurve.Type.OutBack, poser)
             if clic:
-                self.b = anime(0.0, 1.0, 420, QEasingCurve.Type.OutCubic, self._onde)
+                self.b = anime(0.0, 1.0, 420, QEasingCurve.Type.OutCubic, self._onde, bruit=(f"clic{self.note}", 1, cote(self)))
         self.a = anime(0.0, 1.0, int(min(300, 130 + loin * .2)), QEasingCurve.Type.InOutCubic, pas, arrive)
 
     def _onde(self, v):
@@ -1158,10 +1410,12 @@ class Icone(QSystemTrayIcon):
         self.menu.setStyleSheet(STYLE)
         self.menu.setWindowFlags(self.menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
         self.menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.menu.aboutToShow.connect(lambda: setattr(self, "a", anime(0.0, 1.0, 140, QEasingCurve.Type.OutCubic, self.menu.setWindowOpacity)))
+        self.menu.aboutToShow.connect(lambda: setattr(self, "a", anime(0.0, 1.0, 140, QEasingCurve.Type.OutCubic, self.menu.setWindowOpacity, bruit=("relache",))))
         self.menu.addAction("Montrer la fenêtre", montrer)
         self.micro = self.menu.addAction("Couper le micro", lambda: dire(geste="micro"))
         self.menu.addAction("Mes comptes", lambda: dire(geste="comptes"))
+        self.menu.addAction("Mon micro et mon casque", lambda: dire(geste="son"))
+        self.bruits = self.menu.addAction("Couper ses bruits", lambda: dire(geste="bruits"))
         self.demarrage = self.menu.addAction("Démarrer avec Windows", lambda: dire(geste="demarrage"))
         self.quitter = self.menu.addAction("Fermer", lambda: dire(geste="quitter"))
         self.setContextMenu(self.menu)
@@ -1206,11 +1460,19 @@ class Bureau(QObject):
         self.fenetre, self.pour_accord, self.nom, self.messages, self.accord = None, False, "", [], None
         self.statut, self.reglages = ("", "#a8a8b0"), {"micro": True, "voix": True, "vue": True, "demarrage": False}
         self.recu.connect(self.traiter)
+        self.sortie = self  # aucune encore
+
+    def sonoriser(self, sortie):
+        """Ses bruits sortent là où elle parle. Dans un fil à part : les fabriquer prend une demi-seconde."""
+        self.sortie = sortie
+        threading.Thread(target=lambda: (bruits.pygame.mixer.quit(), bruits.preparer(bruits.FENETRES, sortie)), daemon=True).start()
 
     def traiter(self, ligne):
         m = json.loads(ligne)
         if not isinstance(m.get("carte", {}), dict):
             return
+        if m.get("muette"):
+            bruits.taire(1.5)  # le temps que tout ce qui part de là ait fini de bouger
         if "icone" in m:
             self.nom = str(m["icone"])
             self.icone.nommer(self.nom)
@@ -1222,6 +1484,10 @@ class Bureau(QObject):
             self.statut, self.reglages = tuple(m.get("statut", self.statut)), m.get("reglages", self.reglages)
             self.icone.ecouter(self.reglages["micro"], self.reglages.get("touche", ""))
             self.icone.demarrage.setText("Ne plus démarrer avec Windows" if self.reglages.get("demarrage") else "Démarrer avec Windows")
+            self.icone.bruits.setText("Couper ses bruits" if self.reglages.get("bruits", True) else "Remettre ses bruits")
+            bruits.regler(self.reglages.get("volume", 0))
+            if self.reglages.get("sortie", self.sortie) != self.sortie:
+                self.sonoriser(self.reglages["sortie"])
             if self.fenetre:
                 self.fenetre.rafraichir()
         elif "fenetre" in m:
@@ -1252,6 +1518,8 @@ class Bureau(QObject):
             self.attachee = {"secret": Secret, "reveil": Reveil}.get(m["carte"]["forme"], Carte)(m["carte"], self.fermee)
             self.toutes.append(self.attachee)
             dire(geste="ouverte")
+        if self.fenetre:
+            self.fenetre.actualiser()
 
     def montrer(self):
         self.pour_accord = False
@@ -1284,7 +1552,7 @@ class Bureau(QObject):
             self.toutes.remove(carte)
         if carte is self.attachee:
             self.attachee = None
-            dire(geste="fermee")
+            dire(geste="fermee", avalee=not garder, muette=bruits.silencieuse())  # détachée, elle s'en va ; fermée, elle rentre dans les yeux
 
 
 if __name__ == "__main__":

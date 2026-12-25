@@ -1,11 +1,10 @@
 from datetime import datetime
 import os, re, glob, time, json, difflib, urllib.request, subprocess, pyautogui, pyperclip
-import cerveau, coffre, led, machine, memoire, profil, son, tele, video
+import cerveau, coffre, led, machine, memoire, profil, son, tele, telephone, video
 from Workspace.assistant_local import normaliser
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 AMIS_FILE = os.path.join(ICI, "amis_discord.txt")
-OLLAMA = "http://127.0.0.1:11434/api/generate"  # « localhost » perd 2 s par appel sous Windows (essai IPv6 d'abord)
 # Une question sans mot d'action ni nom d'ami va droit à la réponse, sans passer par le tri de l'IA.
 QUESTION = re.compile(r"(?:jarvis\W+)?(?:pourquoi|comment|combien|quand|qui|que|quoi|quel\w*|où|qu'|c'est|est-ce|explique\w*|"
                       r"raconte|parle|conseille|dis[- ]moi|donne[- ]moi|aide[- ]moi)", re.I)
@@ -13,10 +12,7 @@ MOTS_ACTION = re.compile(r"\b(?:discord|messages?|envoi\w*|envoy\w*|dis(?![- ]mo
                          r"lanc\w*|d[ée]marr\w*|joue\w*|volume|son|fort|bas|monte|baisse|coupe|muet)\b", re.I)
 
 def demander_ollama(prompt, timeout, **champs):
-    corps = {"model": cerveau.modele_local(), "prompt": prompt, "stream": False, "think": False, **champs}
-    req = urllib.request.Request(OLLAMA, json.dumps(corps).encode("utf-8"), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as reponse:
-        return json.loads(reponse.read().decode("utf-8")).get("response", "")
+    return cerveau.demander_ollama("generate", {"model": cerveau.modele_local(), "prompt": prompt, "stream": False, "think": False, **champs}, timeout).get("response", "")
 
 def charger_amis():
     if not os.path.exists(AMIS_FILE):
@@ -332,15 +328,15 @@ def regler_volume(sens):
     return phrase
 
 def tout_oublier(accord):
-    if not accord("J'efface pour de bon tout ce que je sais de toi : souvenirs, rendez-vous, conversations, comptes branchés et sauvegardes ?"):
+    if not accord("J'efface pour de bon tout ce que je sais de toi : souvenirs, rendez-vous, conversations, comptes branchés, photos de courriers et sauvegardes ?"):
         return "D'accord, je garde tout."
     import sauvegarde
     memoire.tout_effacer()
     for compte in coffre.COMPTES:
         coffre.effacer(compte)
     cerveau.secours.echanges.clear()
-    for copie in sauvegarde.copies():
-        copie.unlink(missing_ok=True)
+    for fichier in [*sauvegarde.copies(), *telephone.COURRIERS.glob("*.jpg")]:
+        fichier.unlink(missing_ok=True)
     return "C'est effacé. Je repars de zéro."
 
 def annuler_rappel(genre, texte):

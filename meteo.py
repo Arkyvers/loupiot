@@ -13,6 +13,7 @@ SOURCE = "Météo : Open-Meteo.com, lieux : GeoNames"
 JOURS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 CIEL = ((0, "grand soleil"), (2, "quelques nuages"), (3, "ciel couvert"), (48, "brouillard"), (57, "bruine"), (67, "pluie"), (77, "neige"), (82, "averses"), (86, "averses de neige"), (99, "orages"))
 DEMANDE = re.compile(r"\bmeteo\b|\b(?:quel temps|quel temps il|combien il) (?:fait|fera|va)|\bil (?:fait|fera|va faire) (?:quel temps|combien (?:dehors|demain))|\b(?:il |est ce qu'il )?(?:pleut|neige)\b(?! dans)|\bquoi comme temps\b|\bquel temps on a\b|\bil va faire (?:froid|chaud|beau)|\bva t[ -]il faire (?:beau|froid|chaud)|\b(?:va|fait)[ -](?:t[ -]il |il )?(?:pleuvoir|neiger|beau|froid|chaud)\b|\bil (?:va|fait) (?:pleuvoir|neiger|beau|froid|chaud)\b|\b(?:un|mon) parapluie\b")
+SUITE = re.compile(r"(?:et|sinon) (?:pour )?(?=(?:apres demain|demain|ce week ?end|" + "|".join(JOURS) + r")\b|(?:a|sur) (?!(?:midi|minuit|quel|quoi|la|le|ton|ta|mon|ma|toi|moi|part)\b)[a-z])")
 VILLE = re.compile(r"(?:(?:j['’]habite|je vis) (?:à|a)|ma ville(?: est| c['’]est)(?: à)?) ([^\W\d_][\w' -]{1,40})", re.I)
 _recu = {}  # (latitude, longitude) : (moment, prévisions)
 
@@ -81,8 +82,10 @@ def dire(ville="", dans=0, aujourdhui=None):
         return "Je n'arrive pas à avoir la météo."
 
 
-def commander(ordre, aujourdhui=None):
-    """« Quel temps fera-t-il demain à Lyon ? », « ma ville est Nantes ». None : ce n'est pas une demande de météo."""
+def commander(ordre, aujourdhui=None, avant=""):
+    """« Quel temps fera-t-il demain à Lyon ? », « ma ville est Nantes », « et après-demain ? » quand `avant`, sa dernière phrase, parlait du temps. None : ce n'est pas une demande de météo."""
+    if "degrés" in avant and len(ordre.split()) < 6 and (suite := SUITE.match(normaliser(ordre).replace("-", " "))):
+        ordre = "quel temps fera-t-il " + ordre[suite.end():]
     aujourdhui, phrase = aujourdhui or date.today(), ordre.strip(" .!?")
     if chez := VILLE.fullmatch(phrase):
         try:
