@@ -89,12 +89,12 @@ def carillon():
     return pygame.sndarray.make_sound(points if canaux == 1 else np.repeat(points[:, None], canaux, axis=1).copy(order="C"))
 
 
-def _en_wav(son):
+def en_wav(son, cadence=timbre.CADENCE):
     """Ce son, dans un fichier prêt à jouer."""
     import numpy as np
     sortie = io.BytesIO()
     with wave.open(sortie, "wb") as fichier:
-        fichier.setparams((1 if son.ndim == 1 else 2, 2, timbre.CADENCE, 0, "NONE", ""))
+        fichier.setparams((1 if son.ndim == 1 else 2, 2, cadence, 0, "NONE", ""))
         fichier.writeframes((np.clip(son, -1, 1) * 32767).astype("<i2").tobytes())
     return sortie.getvalue()
 
@@ -114,7 +114,7 @@ def en_morceaux(phrases, prive=False, suite=None):
             return nouvelles
         try:
             for son, *mesures in timbre.morceaux(phrases, choisie, suite and la_suite):
-                yield io.BytesIO(_en_wav(son)), *mesures
+                yield io.BytesIO(en_wav(son)), *mesures
                 del idees[:1]
             return
         except Exception as e:  # l'ancienne voix finit la réponse : mieux vaut changer de timbre que se taire
@@ -137,7 +137,7 @@ def generer(texte, prive=False, pour="", tons=None):
                 if tons is not None:
                     tons.append((round(quand, 2), ton))
                 quand += secondes
-            locale.write_bytes(_en_wav(np.concatenate(sons)))
+            locale.write_bytes(en_wav(np.concatenate(sons)))
             return str(locale)
         except Exception as e:
             print("Voix vivante indisponible :", type(e).__name__, e)

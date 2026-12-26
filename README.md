@@ -41,6 +41,15 @@ Dis **« change de voix »** et choisis. Chaque voix est un personnage, avec ses
 - **Tout se fabrique sur ton PC**, sans carte graphique et sans Internet.
 - **Ces voix sont inventées** : elles n'imitent personne. Et Loupiot ne sait pas copier la voix de quelqu'un.
 
+## Parler loupiot
+
+Tu préfères un petit robot qui fait « bip » à un assistant bavard ? Dis **« parle loupiot »**.
+
+- **Des petits bruits** quand les mots ne servent à rien : un merci, une remarque, « tu te moques de moi ? », ou une lumière que tu vois déjà s'allumer. Ça monte quand il allume, ça descend quand il éteint, et ce n'est jamais deux fois pareil.
+- **Des mots** quand il en faut : une vraie réponse, une question, un souci, ou ce qu'il vient de noter. Dans le doute, il parle.
+- **Tu ne comprends pas ?** « Répète », et il te le traduit. **« Parle avec des mots »** pour revenir.
+- **Sa langue est inventée ici**, calculée sur ton PC : elle ne copie aucun film.
+
 ## Ce qu'il sait faire
 
 <img src="images/fenetre.png" alt="La fenêtre de conversation" width="420">

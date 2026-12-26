@@ -93,6 +93,27 @@ def chante(points, duree, bouche=((0, 420),), chute=.07, vibrato=0.0, air=.02):
     return (son + air * _bruit(len(t), 2600, .5, 5)) * _enveloppe(t, .014, chute, max(0.0, duree - .014 - 4 * chute))
 
 
+def siffle(points, duree):
+    """Un petit sifflement, avec un souffle dedans. `points` : (instant, note)."""
+    t, lisse = _temps(duree), np.hanning(int(.035 * CADENCE))
+    hauteur = np.interp(t, *zip(*((quand, np.log(note)) for quand, note in points)))
+    f = np.exp(np.convolve(np.pad(hauteur, len(lisse) // 2, "edge"), lisse / lisse.sum(), "same")[len(lisse) // 2:][:len(t)])
+    f *= 1 + .012 * np.sin(TOUR * 6.2 * t) * np.clip((t - .1) / .15, 0, 1)
+    return (_onde(f, t, ((1, 1.0), (2, .04))) + .05 * _bruit(len(t), 2300, .35, 7)) * _enveloppe(t, .03, .035, max(0.0, duree - .17))
+
+
+def trille(une, autre, duree):
+    """Deux notes qui alternent très vite."""
+    t = _temps(duree)
+    return _onde(une * (autre / une) ** (.5 + .5 * np.tanh(3 * np.sin(TOUR * 15 * t - 1.2))), t, ((1, 1.0), (2, .16), (3, .05))) * _enveloppe(t, .012, .05, max(0.0, duree - .2))
+
+
+def grogne(points, duree):
+    """Un grognement de louveteau : sa petite voix, qui roule."""
+    son = chante(points, duree, ((0, 330), (duree * .5, 520), (duree, 340)), .05, 0, .05)
+    return son * (.62 + .38 * np.sin(TOUR * 26 * _temps(duree)))
+
+
 def melanger(*couches):
     """(instant, force, côté de -1 à 1, son) : une seule image sonore, à gauche et à droite. Chaque couche s'éteint en douceur, sinon sa fin claque."""
     n = max(int(quand * CADENCE) + len(son) for quand, _, _, son in couches)

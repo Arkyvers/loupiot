@@ -1,6 +1,6 @@
 from datetime import datetime
 import os, re, glob, time, json, difflib, urllib.request, subprocess, pyautogui, pyperclip
-import cerveau, coffre, led, machine, memoire, profil, son, tele, telephone, video
+import cerveau, coffre, langue, led, machine, memoire, profil, son, tele, telephone, video
 from Workspace.assistant_local import normaliser
 
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -93,7 +93,7 @@ def lire_reponse_discord(contact, premier_plan):
         f"Textes : {json.dumps(bas_ecran, ensure_ascii=False)}"
     )
     try:
-        return demander_ollama(prompt, 30).strip() or "Je n'ai pas pu lire la reponse, Untel."
+        return langue.Dit(demander_ollama(prompt, 30).strip() or "Je n'ai pas pu lire la reponse, Untel.")  # « d'accord », répondu par un ami, est une nouvelle
     except Exception:
         return "Delai depasse pour lire la reponse Discord, Untel."
 
@@ -240,7 +240,7 @@ def lister_jeux_steam():
     return jeux
 
 def lancer_jeu_steam(cible):
-    c = cible.lower().replace("sur steam", "").strip()
+    c = normaliser(cible).replace("sur steam", "").strip()
     if len(c) < 3:
         return None
     jeux = lister_jeux_steam()
@@ -248,11 +248,11 @@ def lancer_jeu_steam(cible):
         return None
 
     for nom, appid in jeux.items():
-        if c in nom.lower() or nom.lower() in c:
+        if c in normaliser(nom) or normaliser(nom) in c:
             os.startfile(f"steam://rungameid/{appid}")
             return f"Je lance {nom} via Steam, Untel."
 
-    noms_min = {nom.lower(): (nom, appid) for nom, appid in jeux.items()}
+    noms_min = {normaliser(nom): (nom, appid) for nom, appid in jeux.items()}
     proches = difflib.get_close_matches(c, list(noms_min.keys()), n=1, cutoff=0.45)
     if proches:
         nom, appid = noms_min[proches[0]]
@@ -285,7 +285,7 @@ def lanceur_voisin(cible):
     return None
 
 def lancer_cible(cible):
-    c = cible.lower().replace("discorde", "discord").strip()
+    c = normaliser(cible).replace("discorde", "discord").strip()  # « Opéra » s'écrit « Opera » sur le PC
     if len(c) < 2:
         return None
 
@@ -301,7 +301,7 @@ def lancer_cible(cible):
 
     bureau = os.path.expandvars(r"%USERPROFILE%\Desktop\*")
     for f in glob.glob(bureau):
-        if c in os.path.basename(f).lower() and f.lower().endswith((".lnk", ".url", ".exe")):
+        if c in normaliser(os.path.basename(f)) and f.lower().endswith((".lnk", ".url", ".exe")):
             os.startfile(f)
             return f"Je lance {os.path.splitext(os.path.basename(f))[0]}, Untel."
 
@@ -311,7 +311,7 @@ def lancer_cible(cible):
     ]
     for pat in dossiers:
         for lnk in glob.glob(pat, recursive=True):
-            if c in os.path.basename(lnk).lower():
+            if c in normaliser(os.path.basename(lnk)):
                 os.startfile(lnk)
                 return f"J'ouvre {os.path.splitext(os.path.basename(lnk))[0]}, Untel."
 
@@ -324,7 +324,7 @@ def lancer_cible(cible):
 
     for pat in [r"D:\*\*.exe", r"D:\*\*\*.exe", r"D:\Epic Games\*\*\*.exe"]:
         for exe in glob.glob(pat):
-            nom = os.path.basename(exe).lower()
+            nom = normaliser(os.path.basename(exe))
             if c in nom and "unins" not in nom and "crash" not in nom:
                 os.startfile(exe)
                 return f"Je lance {os.path.splitext(os.path.basename(exe))[0]}, Untel."

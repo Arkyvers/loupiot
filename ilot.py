@@ -29,6 +29,7 @@ TAILLE = LARGEUR * TRAIT // FIN, HAUTEUR * TRAIT // FIN  # la fenêtre, en vrais
 SOMMEIL = 300
 LOIN = -32000, -32000  # hors de vue, où que soient les écrans
 LETTRES = 52  # par ligne de texte affichée
+CHANT = "♪"  # à la place d'une phrase : il parle loupiot (langue.py), ses yeux dansent et des notes s'envolent
 AMBIANCES = (("musique", r"spotify|deezer"), ("film", r"netflix|youtube|twitch|disney|crunchyroll|prime video|vlc"),
              ("concentre", r"code\.exe|visual studio|powershell|terminal|claude|blender|unreal"), ("curieux", r"discord|whatsapp|messenger"))
 
@@ -76,7 +77,9 @@ def saluer():
 
 def parle(texte, niveaux=()):
     """`niveaux` : force de la voix de 0 à 1, toutes les 50 ms ; la liste peut s'allonger pendant qu'elle parle."""
-    _noter(_parole=(texte, time.monotonic(), niveaux) if texte else None, _ton="calme")
+    if texte == CHANT and not (_bref and _bref[0] in ("amour", "content", "clin") and time.monotonic() < _bref[1]):  # ses cœurs reviennent juste après
+        reagir("chante", max(1.1, len(niveaux) * .05), bruit=False)  # un petit bruit dure à peine : ses notes finissent de s'envoler
+    _noter(_parole=(texte, time.monotonic(), niveaux) if texte else None, **{"_ton": "calme"} if texte else {})
 
 
 def completer(texte):
@@ -148,9 +151,11 @@ def choisir(maintenant, programme, plein_ecran):
         base, parole, accord, bref, dernier = _base, _parole, _accord, _bref, _dernier
     if accord:
         return "attend", accord if len(accord) <= LETTRES else accord[:LETTRES - 1] + "…"
-    if parole:
+    if parole and parole[0] != CHANT:
         return "parle", page(parole[0], maintenant - parole[1])
-    if bref and maintenant < bref[1]:
+    if parole and not plein_ecran:
+        return "chante", ""
+    if bref and maintenant < bref[1] and not (plein_ecran and bref[0] == "chante"):  # un petit bruit s'entend : inutile de surgir devant un jeu
         return bref[0], ""
     if base in ("reflechit", "travaille"):
         return base, ""
@@ -362,13 +367,14 @@ def _sur_noir(couleur, force):
     return (*(int(c * max(0, min(1, force))) for c in couleur), 255)
 
 
-SANS_CLIGNER = {*SCENES, "dort", "reveil", "content", "amour", "bonjour", "au revoir", "avale", "clin", "baille", "s'étire", "eternue", "chantonne"}  # leurs paupières ont déjà à faire
-HALOS = {"entend": (90, 190, 255), "reprend": (90, 190, 255), "reflechit": (150, 130, 255), "travaille": (255, 180, 80), "parle": (90, 190, 255), "attend": (255, 190, 70), "content": (110, 235, 160),
+SANS_CLIGNER = {*SCENES, "dort", "reveil", "content", "amour", "bonjour", "au revoir", "avale", "clin", "baille", "s'étire", "eternue", "chantonne", "chante"}  # leurs paupières ont déjà à faire
+HALOS = {"entend": (90, 190, 255), "reprend": (90, 190, 255), "reflechit": (150, 130, 255), "travaille": (255, 180, 80), "parle": (90, 190, 255), "chante": (150, 215, 255), "attend": (255, 190, 70), "content": (110, 235, 160),
          "amour": (255, 120, 160), "alerte": (255, 110, 90), "musique": (225, 120, 255), "triste": (90, 120, 200), "bonjour": (150, 215, 255), "avale": (90, 190, 255), "au revoir": (150, 130, 255), "revient": (110, 235, 160)}
 # Pendant qu'elle parle, selon l'humeur de la phrase (humeur.py) : (ce qui change dans son visage, sa lueur)
 TONS = {"sourire": (dict(joie=.5), None), "joie": (dict(joie=.95, joues=1.0, large=1.12), (110, 235, 160)), "taquin": (dict(joie=.45, clin=.45, joues=.5), (255, 190, 70)),
         "souci": (dict(joie=-.45, large=1.05), None), "tendre": (dict(joie=.55, joues=.8), (255, 143, 176)), "serieux": (dict(joie=0.0), None)}
-LARGEURS = {"entend": 154, "reflechit": 158, "travaille": 140, "musique": 168, "dort": 140, "amour": 146, "content": 146, "alerte": 140, "baille": 126, "muet": 136, "bonjour": 146, "revient": 140}
+MIMES = TONS | {"surprise": (dict(o=1.4, joie=0.0, large=1.18), None), "boude": (dict(o=.62, joie=-.75, y=2.0), (255, 150, 110)), "innocent": (dict(o=1.05, x=8, y=-4, joues=.5), (255, 190, 70))}  # trois de plus quand il parle loupiot, sur ce PC seulement
+LARGEURS = {"entend": 154, "reflechit": 158, "travaille": 140, "musique": 168, "dort": 140, "amour": 146, "content": 146, "alerte": 140, "baille": 126, "muet": 136, "bonjour": 146, "revient": 140, "chante": 160}
 CENTREES = {"revient", "entend", "travaille", "baille", "bonjour"}  # rien à montrer à droite des yeux
 
 
@@ -450,6 +456,10 @@ class Dessin:
                 force = niveau * (.65 + .35 * math.sin(t * 17 + k * 2.1)) if humeur == "parle" else .35 + .65 * abs(math.sin(t * (4.1 + k * .8) + k))
                 x, h = droite - (34 - k * 6) * s, (2 + 9 * max(0, force)) * s
                 d.rounded_rectangle((x, cy - h, x + 3 * s, cy + h), 1.5 * s, fill=blanc(.9))
+        elif humeur == "chante":  # une croche et deux doubles s'envolent en se balançant
+            for k in range(2):
+                p = (t * 1.25 + .12 + k * .5) % 1
+                self._croche(d, droite - (34 - 14 * k - 2.5 * math.sin(t * 6 + 2 * k)) * s, cy + (13 - 19 * p) * s, s * (.75 + .25 * math.sin(p * math.pi)), k, blanc(math.sin(p * math.pi) ** .6))
         elif humeur == "dort":
             for k in range(2):
                 p = (t * .45 + k * .5) % 1
@@ -474,6 +484,18 @@ class Dessin:
             d.rounded_rectangle((droite - 24 * s, cy - 9 * s, droite - 20.6 * s, cy + 2 * s), 1.7 * s, fill=(255, 150, 120, 255))
             d.ellipse((droite - 24.2 * s, cy + 5 * s, droite - 20.4 * s, cy + 8.8 * s), fill=(255, 150, 120, 255))
 
+    @staticmethod
+    def _croche(d, x, y, s, double, encre):
+        """Une note de musique, posée sur sa tête en (x, y). Dessinée : la police de ses mots ne la connaît pas."""
+        haut, trait = y - 9 * s, round(1.3 * s)
+        for dx in (0, 6 * s) if double else (0,):
+            d.ellipse((x + dx - 2.6 * s, y - 1.9 * s, x + dx + 2.2 * s, y + 1.9 * s), fill=encre)
+            d.line((x + dx + 1.6 * s, y - .4 * s, x + dx + 1.6 * s, haut), fill=encre, width=trait)
+        if double:
+            d.line((x + 1 * s, haut + .8 * s, x + 8.2 * s, haut + .8 * s), fill=encre, width=round(2.4 * s))
+        else:
+            d.polygon([(x + 1 * s, haut), (x + 2.2 * s, haut), (x + 5.2 * s, haut + 3.6 * s), (x + 4.6 * s, haut + 6 * s), (x + 3.9 * s, haut + 4.2 * s), (x + 1.6 * s, haut + 2.8 * s)], fill=encre)
+
     def _larme(self, d, x, y, bas, e, s):
         """Elle gonfle au coin de l'œil, tombe, et éclate en touchant le bas."""
         if .45 < e < CHUTE:
@@ -490,23 +512,24 @@ class Dessin:
     def image(self, humeur, texte, t, dt, souris=0.0, voile=1.0, niveau=0.0, bas=0.0):
         """L'image suivante, ou None si rien n'a bougé : au repos, l'île ne coûte presque rien. `souris` et `bas` : où elle est, à gauche ou à droite, et à quelle hauteur."""
         e, f = self._jouer(humeur, t)
-        if humeur == "parle":  # les yeux vivent au rythme de la vraie voix, et l'île enfle avec elle
-            f |= dict(o=(.95 + .3 * niveau) * (.75 if _ton == "tendre" else 1), y=-3.5 * niveau, joie=.25) | TONS.get(_ton, ({}, None))[0]
+        parle, danse = humeur in ("parle", "chante"), niveau if humeur == "chante" else 0
+        if parle:  # les yeux vivent au rythme de la vraie voix, et l'île enfle avec elle
+            f |= dict(o=(.95 + .3 * niveau) * (.75 if _ton == "tendre" else 1), y=-3.5 * niveau, joie=.25) | MIMES.get(_ton, ({}, None))[0]
         if t > self.cligne + .11:
             self.cligne = t + (random.uniform(.16, .2) if random.random() < .18 else random.uniform(2, 5.5))  # parfois deux fois de suite
         if self.cligne < t and humeur not in SANS_CLIGNER:
             f |= dict(o=.06, large=f["large"] + .1)
         if texte:
             self.ecrit = texte
-        halo = humeur == "parle" and TONS.get(_ton, ({}, None))[1] or HALOS.get(humeur)
+        halo = parle and MIMES.get(_ton, ({}, None))[1] or HALOS.get(humeur)
         largeur = min(LARGEUR - 30, 118 + self.police.getlength(self.ecrit) / TRAIT) if texte else LARGEURS.get(humeur, 116)
-        gonfle = niveau if humeur == "parle" else 0
-        self.vers(dt, l=largeur + 7 * gonfle, h=(44 if texte else 42 if humeur in HALOS else 34) + 3 * gonfle, bx=0, by=-62 if humeur is None else 0, texte=1 if texte else 0, voile=voile, halo=(.75 + .25 * math.sin(t * 4)) if halo else 0,
+        gonfle = niveau if parle else 0
+        self.vers(dt, l=largeur + 7 * gonfle, h=(44 if texte else 42 if humeur in HALOS else 34) + 3 * gonfle, bx=0, by=-62 if humeur is None else -6 * danse, texte=1 if texte else 0, voile=voile, halo=(.75 + .25 * math.sin(t * 4)) if halo else 0,
                   **dict(zip("rgb", halo or [self.v[c] for c in "rgb"])), **{c: f[c] for c in ("o", "joie", "clin", "large", "joues", "coeur")}, x=f["x"] if f["x"] is not None else 6 * souris, y=f["y"] + (3 * bas if f["x"] is None else 0))
         v, s = {**self.v}, TRAIT
         for cle, plus in self.geste.items():
             v[cle] += plus
-        anime = t if humeur in ("reflechit", "musique", "parle", "dort", "content", "amour") or humeur == "triste" and e < CHUTE + .4 else 0
+        anime = t if humeur in ("reflechit", "musique", "parle", "chante", "dort", "content", "amour") or humeur == "triste" and e < CHUTE + .4 else 0
         anneau = next(((e - debut) / duree for debut, duree in ANNEAUX.get(humeur, ()) if debut <= e < debut + duree), 0)
         debut, duree = POUFS.get(humeur, (0, 0))
         pouf = (e - debut) / duree if duree and debut < e < debut + duree else 0
@@ -789,7 +812,7 @@ def _devant(ecran):
         return "", False
 
 
-VIFS = {*SCENES, "entend", "content", "amour", "alerte", "montre", "tourni", "attend", "bonjour", "au revoir", "avale", "clin", "eternue", "muet", "reprend"}  # brefs : à pleine vitesse. Ce qui dure (musique, réflexion) reste à 60 images
+VIFS = {*SCENES, "entend", "content", "amour", "alerte", "montre", "tourni", "attend", "bonjour", "au revoir", "avale", "clin", "eternue", "muet", "reprend", "chante"}  # brefs : à pleine vitesse. Ce qui dure (musique, réflexion) reste à 60 images
 
 
 def animer(fin=None):
