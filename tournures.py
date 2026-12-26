@@ -47,25 +47,26 @@ FIXES = [(re.compile(motif), phrase) for motif, phrase in (
 # Son volume à lui, pas celui du PC : « parle plus fort », « je t'entends à peine », « mets ta voix à 150 »
 _LUI, _PEU = r"(?:(?:le (?:son|volume) de )?ta voix|ton (?:son|volume))", r"(?:(?:un peu|un poil|beaucoup|encore|toujours|vraiment|bien) )*"
 _FIN = r"(?: un peu| encore)?"
-PLUS_FORT = re.compile(rf"(?:tu )?parle[rsz]? {_PEU}plus (?:fort|haut){_FIN}|(?:re)?(?:monte|augmente|hausse)[rsz]? {_PEU}{_LUI}{_FIN}|(?:(?:me[ts]s?|mettre) )?{_LUI} {_PEU}plus (?:fort|haut)e?|plus fort {_LUI}"
+PLUS_FORT = re.compile(rf"(?:tu )?parle[rsz]? {_PEU}(?:le )?plus (?:fort|haut){_FIN}|(?:re)?(?:monte|augmente|hausse)[rsz]? {_PEU}{_LUI}{_FIN}|(?:(?:me[ts]s?|mettre) )?{_LUI} {_PEU}plus (?:fort|haut)e?|plus fort {_LUI}"
                        rf"|tu (?:ne )?parles? {_PEU}(?:trop (?:bas|doucement)|pas (?:assez |tres |bien )?fort)|{_LUI} (?:n')?est {_PEU}(?:trop (?:bas(?:se)?|faible)|pas (?:assez |tres )?forte?)"
                        rf"|(?:(?:je|on) (?:ne )?t'entends?|(?:j'|je n'|on |on n')entends?(?= .*ta voix$)) {_PEU}(?:pas|plus|mal|a peine|presque (?:pas|plus))(?: (?:bien|assez|beaucoup|fort|du tout|tres))*(?: ta voix)?")
-MOINS_FORT = re.compile(rf"(?:tu )?parle[rsz]? {_PEU}(?:moins (?:fort|haut)|plus (?:bas|doucement)|tout bas|doucement){_FIN}|(?:re)?(?:baisse|diminue|descend|reduis)[rsz]? {_PEU}{_LUI}{_FIN}|(?:(?:me[ts]s?|mettre) )?{_LUI} {_PEU}(?:moins (?:fort|haut)e?|plus bas)"
+MOINS_FORT = re.compile(rf"(?:tu )?parle[rsz]? {_PEU}(?:le )?(?:moins (?:fort|haut)|plus (?:bas|doucement)|tout bas|doucement){_FIN}|(?:re)?(?:baisse|diminue|descend|reduis)[rsz]? {_PEU}{_LUI}{_FIN}|(?:(?:me[ts]s?|mettre) )?{_LUI} {_PEU}(?:moins (?:fort|haut)e?|plus bas)"
                         rf"|moins fort {_LUI}|(?:tu )?(?:parles?|cries?|hurles?) {_PEU}trop fort|arrete de (?:crier|hurler)|{_LUI} est {_PEU}trop (?:fort|haut)e?")
 SON_NIVEAU = re.compile(rf"(?:(?:(?:re)?(?:me[ts]s?|mettre)|regle[rz]?|monte[rz]?|baisse[rz]?|passe[rz]?) )?{_LUI} (?:(?:a|sur|au|jusqu'a) )?(?:(?P<n>\d{{1,3}})(?: pour ?cent)?|(?P<fond>fond|max(?:imum)?)|(?P<bas>min(?:imum)?)|(?:la )?(?P<normal>normale?)|comme avant)")
 EN_REPONSE = (("+", re.compile(rf"{_PEU}plus(?: (?:fort|haut))?{_FIN}")), ("-", re.compile(rf"(?:c'est )?{_PEU}(?:moins(?: fort| haut)?|plus bas|trop(?: fort)?){_FIN}")), ("=", re.compile(r"encore(?: un peu| plus)?|pas assez|non|(?:toujours|encore) pas|pas (?:vraiment|mieux|trop)")))
 
 
-def _nettoyer(ordre):
+def nettoyer(ordre):
     """(la phrase sans majuscules ni ponctuation, la même sans ses politesses)"""
     cmd = " ".join(normaliser(str(ordre)).replace("-", " ").replace("%", " ").split()).strip(" .,!?…")
     cmd = " ".join(re.sub(r"[,;:!?.]", " ", cmd).split())
+    cmd = re.sub(r"\bre (?=(?:me[ts]s?|mettre|prends?|prendre|lance[rz]?|joue[rz]?)\b)", "re", cmd)  # l'écoute écrit « re met la musique »
     return cmd, FIN.sub("", DEBUT.sub("", cmd, count=1) if DEBUT.match(cmd) else cmd).strip()
 
 
 def sa_voix(ordre, en_reponse=False):
     """« + » ou « - » si on lui demande de parler plus ou moins fort, un nombre de 20 à 200, « = » pour « encore ». None : on parle d'autre chose. `en_reponse` : il vient de demander si c'est mieux."""
-    cmd, nu = _nettoyer(ordre)
+    cmd, nu = nettoyer(ordre)
     for phrase in {cmd, nu}:
         if PLUS_FORT.fullmatch(phrase):
             return "+"
@@ -139,6 +140,8 @@ def _son(cmd, niveau):
 
 
 def _musique(cmd):
+    if re.fullmatch(r"(?:me[ts]s? |mettre |appuie sur |fais )?(?:sur )?(?:play|lecture)(?: (?:sur )?(?:la |de la |ma )?(?:musique|chanson|playlist|spotify|deezer))?|(?:reme[ts]s?|remettre|reprends?|reprendre|relance[rz]?|rejoue[rz]?) (?:la |le |ma |mon )?(?:musique|chanson|son de spotify|spotify|deezer)", cmd):
+        return "reprends la musique"
     parle = re.search(MUSIQUE, cmd)
     if parle and re.search(r"\b(?:precedente?s?|d'avant)\b", cmd):
         return "musique précédente"
@@ -156,9 +159,11 @@ def _musique(cmd):
 def reformuler(ordre):
     """La phrase connue du programme, ou celle de l'utilisateur sans y toucher."""
     ordre = SUR_LE_PC.sub(r"\1", str(ordre))
-    cmd, nu = _nettoyer(ordre)
+    cmd, nu = nettoyer(ordre)
     if not nu or len(nu.split()) > 12 or sa_voix(ordre):
         return ordre
+    if voulue := _musique(nu) if re.match(r"(?:me[ts]s? |mettre |appuie sur |fais )?(?:sur )?(?:play|lecture)\b|re(?:me[ts]|prend|lance|joue)", nu) else None:
+        return voulue
     for motif, phrase in FIXES:
         if motif.fullmatch(nu):
             return phrase

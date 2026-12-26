@@ -13,6 +13,7 @@ class Affichage:
     def __init__(self, geste):
         self.geste, self.programme, self.video, self.verrou = geste, None, None, threading.Lock()
         self.montree = 0, {}, 0.0  # (numéro, dernière carte, quand) : le téléphone la montre aussi
+        self.lieu = lambda: None  # le coin de l'écran où sont ses yeux : ce qu'il montre s'ouvre là
         self.discret = lambda: False  # demandé au téléphone, tout se fait sans bruit dans une pièce peut-être vide
 
     def preparer(self):
@@ -32,6 +33,8 @@ class Affichage:
     def envoyer(self, **message):
         if self.discret():
             message["muette"] = True
+        if lieu := self.lieu():
+            message["lieu"] = lieu
         with self.verrou:
             for essai in range(2):
                 self.preparer()

@@ -36,6 +36,8 @@ def surveiller(script, journal, attente=5, stable=600):
         code = lancer(script, journal).wait()
         if code == 0:
             return True
+        if code == mise_a_jour.RELANCE:
+            continue
         if code == mise_a_jour.CODE_SORTIE:
             mise_a_jour.appliquer()
             continue

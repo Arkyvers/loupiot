@@ -14,7 +14,16 @@ SA FENÊTRE
   Montre ta fenêtre / Cache ta fenêtre      Pour lui écrire. La croix la range sans l'éteindre
   Ctrl + Alt + J                 L'ouvre depuis n'importe quel programme
   Au revoir / Ferme-toi          L'éteint
+  Redémarre-toi                  Il se ferme et revient tout seul. Aussi dans son menu
   Ses yeux, près de l'heure      Sous la petite flèche : un clic montre sa fenêtre, un clic droit ouvre son menu
+
+TES FENÊTRES
+  Mets Discord sur l'autre écran            Ou « sur le deuxième écran », « sur l'écran de gauche ». Fermé, il s'ouvre au bon endroit
+  Mets Discord à droite et YouTube à gauche      Une moitié d'écran chacun
+  Agrandis Discord / Réduis Discord / Ferme Discord      Le programme par son nom, ou « cette fenêtre »
+  Montre le bureau / Remets toutes les fenêtres
+  Non, l'autre / Remets-le comme avant      Juste après, si ce n'était pas le bon endroit
+  Suis ma souris / Reste sur l'écran principal      Avec plusieurs écrans, ses yeux vont là où est ta souris
 
 SON MICRO
   Coupe ton micro                Il n'entend plus rien, même après un redémarrage

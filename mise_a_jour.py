@@ -13,6 +13,7 @@ import memoire
 
 ICI = Path(__file__).resolve().parent
 CODE_SORTIE = 75  # JARVIS s'arrête avec ce code pour laisser le lanceur remplacer ses fichiers
+RELANCE = 76  # « redémarre-toi » : un lanceur d'avant cette version le prend pour une panne et la relance aussi, cinq secondes plus tard
 FICHIER = re.compile(r"(?:Workspace/(?:GamingGuard/)?)?[\w-]+\.(?:pyw?|txt)|VERSION_PARTAGEE")  # jamais Python, la mémoire ni un autre dossier
 RESERVES = {"amis_discord.txt", "vision_live.txt"}  # à l'utilisateur
 SHA256 = bytes.fromhex("3031300d060960864801650304020105000420")  # en-tête normalisé d'une signature RSA de type PKCS#1 v1.5
@@ -82,6 +83,8 @@ def _suivi():
 
 def appliquer():
     pret, avant = ICI / "MiseAJour" / "pret", ICI / "MiseAJour" / "avant"
+    if not (pret / "VERSION_PARTAGEE").exists():
+        return  # rien n'attend
     noms = [f.relative_to(pret).as_posix() for f in pret.rglob("*") if f.is_file()]
     shutil.rmtree(avant, ignore_errors=True)
     for nom in noms:

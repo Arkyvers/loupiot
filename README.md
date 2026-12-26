@@ -84,6 +84,12 @@ Ses yeux et ses fenêtres font de petits bruits en bougeant : « coupe tes bruit
 
 Pendant un jeu ou un film en plein écran, il file par le haut de l'écran, et revient quand c'est fini.
 
+## Tes fenêtres et tes écrans
+
+- **« Mets Discord sur l'autre écran »**, « mets Discord à droite et YouTube à gauche », « agrandis », « réduis », « ferme Discord », « montre le bureau ».
+- **Plusieurs écrans ?** Ses yeux te suivent : ils disparaissent en ninja dans un nuage de fumée et surgissent là où est ta souris. « Reste sur l'écran principal » l'arrête.
+- **« Redémarre-toi »** : il se ferme et revient tout seul.
+
 ## Le fermer, le rouvrir
 
 Dis « au revoir » ou « ferme-toi ». Ou clique droit sur ses yeux, près de l'heure (souvent cachés sous la petite flèche), puis « Fermer ».

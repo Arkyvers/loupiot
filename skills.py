@@ -268,6 +268,22 @@ def lancer_application_store(cible):
     os.startfile("shell:AppsFolder\\" + trouve[1])
     return f"J'ouvre {trouve[0]}, Untel."
 
+DOSSIERS_JEUX = [os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), *(f"{lettre}:\\{nom}" for lettre in "CDEFG" for nom in ("", "Games", "Jeux", "Program Files"))]
+
+def lanceur_voisin(cible):
+    """Un jeu sans raccourci à son nom : « Star Citizen » s'ouvre par RSI Launcher, rangé juste à côté de son dossier. None s'il n'y en a pas."""
+    serre = lambda t: re.sub(r"[^a-z0-9]", "", normaliser(t))
+    if len(voulu := serre(cible)) < 4:
+        return None
+    for racine in dict.fromkeys(DOSSIERS_JEUX):
+        for jeu in glob.glob(os.path.join(racine, "*", "*", "")):
+            if serre(os.path.basename(jeu[:-1])) == voulu:
+                for exe in glob.glob(os.path.join(os.path.dirname(jeu[:-1]), "*[Ll]auncher*", "*[Ll]auncher*.exe")):
+                    if not re.search(r"unins|crash|helper|setup", os.path.basename(exe), re.I):
+                        os.startfile(exe)
+                        return f"J'ouvre {os.path.splitext(os.path.basename(exe))[0]} : c'est lui qui lance {cible}."
+    return None
+
 def lancer_cible(cible):
     c = cible.lower().replace("discorde", "discord").strip()
     if len(c) < 2:
@@ -302,6 +318,9 @@ def lancer_cible(cible):
     rep_store = lancer_application_store(c)
     if rep_store:
         return rep_store
+
+    if voisin := lanceur_voisin(cible.strip()):
+        return voisin
 
     for pat in [r"D:\*\*.exe", r"D:\*\*\*.exe", r"D:\Epic Games\*\*\*.exe"]:
         for exe in glob.glob(pat):

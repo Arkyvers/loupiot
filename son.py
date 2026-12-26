@@ -193,6 +193,7 @@ class Guet:
     DEBUT, PAUSE, FENETRE = .35, .6, .8  # secondes : de voix pour s'y intéresser, de silence pour finir une phrase, de son à examiner
 
     BRUIT = 3  # secondes sans aucun creux : ce n'est pas une voix, le seuil passe au-dessus
+    PLANCHER = 60  # même dans un silence parfait, moins que ça n'est pas une voix : une voix basse fait 100 à 300
 
     def __init__(self, flux, cadence, capteur, est_lui):
         self.flux, self.cadence, self.capteur, self.est_lui = flux, cadence, capteur, est_lui
@@ -233,7 +234,7 @@ class Guet:
                 self.capteur.energy_threshold = creux * self.capteur.dynamic_energy_ratio
         if energie <= self.capteur.energy_threshold and moment - self.dernier_fort > self.PAUSE:
             garde = self.capteur.dynamic_energy_adjustment_damping ** (n / self.cadence)
-            self.capteur.energy_threshold = self.capteur.energy_threshold * garde + energie * self.capteur.dynamic_energy_ratio * (1 - garde)
+            self.capteur.energy_threshold = max(self.PLANCHER, self.capteur.energy_threshold * garde + energie * self.capteur.dynamic_energy_ratio * (1 - garde))
 
     def _examiner(self, brut, debut):
         if self.est_lui(brut, debut) and not self.reconnue:

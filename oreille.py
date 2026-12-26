@@ -24,7 +24,9 @@ PAREILS = ((rf"(?:mais|met|m['’]est|main?) {SUITE}(?!.*\b(?:est|sont|était|a|
            (r"(?:lits?|lie?) (?=(?:mes|mon|ma|moi|le|la|les)\b|l['’])", "lis "), (rf"(?:éteint|étain) {SUITE}", "éteins "), (rf"prend {SUITE}", "prends "),
            (r"(ouvre|lance) le blocs?[ -]?(?:notes?|nat|net|not)\b", r"\1 le bloc-notes"),
            (r"t[ée]l[ée]\W*$", "t'es là"),  # dit seul, « télé » n'est pas un ordre : c'est « t'es là ? », cinq fois sur six
-           (rf"(?:étends?|étant) {SUITE}", "éteins "), (r"(?:lis )?mes (?:mes|mains?|mâles?|mêmes?|mets)\W*$", "lis mes mails"), (r"(?:on|en) registres? ", "enregistre "), (r"[ck]lipsa\W*$", "clippe ça"))
+           (r"(branche|connecte) mat[ée](?:rie|ri|l[ée]e?|lier|let)s?\W*$", r"\1 ma télé"),  # entendu « connecte materie »
+           (r"d[ée]marqu(?:e|es|er) (?!toi\b)(?=\S)", "démarre "),  # « démarque Star Citizen » : le même son, à une lettre près
+           (rf"(?:étends?|étant) {SUITE}", "éteins "), (r"(?:lis )?mes (?:mes|mains?|mâles?|mêmes?|mets)\W*$", "lis mes mails"), (r"(?:l['’]im\w*[ée]\w*ille|lime et m\w+|une? m[ae]\w*ille)\W*$", "lis mes mails"), (r"(?:on|en) registres? ", "enregistre "), (r"[ck]lipsa\W*$", "clippe ça"))
 
 
 def trouver_nom(texte):
@@ -52,6 +54,18 @@ def _fenetre_courte(son, longueur=3000, **options):
 whisper.pad_or_trim = _fenetre_courte
 
 
+# Soufflés avant chaque écoute, avec son nom : il est alors reconnu 32 fois sur 32 dans le bruit, au lieu de 25. Mais devant une voix lointaine ou peu claire, Whisper récite ses exemples comme si on les avait dits.
+# C'étaient de vrais ordres (« mets les LED en mode film ») : elle les exécutait, chez Untel comme chez Desto. Ceux-ci, personne ne les dirait jamais : récités, ils se reconnaissent et se jettent (8 faux appels sur 32 voix lointaines avant, 0 après).
+EXEMPLES = "la girafe regarde la télé", "les LED dansent sur mes mails", "le renard range Spotify"
+
+
+def recite(phrase):
+    """Cette phrase est-elle l'un de ses exemples, entier ou commencé ?"""
+    nu = lambda t: re.sub(r"[^a-z ]", "", normaliser(t)).strip()
+    dit = nu(re.sub(rf"^\W*{re.escape(profil.assistant())}\b", "", phrase, flags=re.I))
+    return len(dit) >= 6 and any(nu(e).startswith(dit) or difflib.SequenceMatcher(None, dit, nu(e)).ratio() >= .66 for e in EXEMPLES)
+
+
 class Oreille:
     def __init__(self):
         self.modele = whisper.WhisperModel(str(LIVRE) if LIVRE.exists() else "small", device="cpu", compute_type="int8", cpu_threads=5)
@@ -59,10 +73,11 @@ class Oreille:
     def entendre(self, son, jetons=80):
         """Le texte d'un son (float32, 16 kHz), vide si personne ne parle. `jetons` : de quoi écrire une quinzaine de secondes de parole."""
         nom = profil.assistant()
-        exemples = f"{nom}, allume la télé. {nom}, lis mes mails. {nom}, mets les LED en mode film."  # mesuré avec du bruit : son nom reconnu 90 fois sur 90 au lieu de 66
+        exemples = " ".join(f"{nom}, {exemple}." for exemple in EXEMPLES)
         segments, _ = self.modele.transcribe(son, language="fr", beam_size=5, temperature=0, condition_on_previous_text=False,
                                              without_timestamps=True, max_new_tokens=jetons, initial_prompt=exemples)
         texte = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.35)
+        texte = " ".join(phrase for phrase in re.split(r"(?<=[.!?]) +", texte) if not recite(phrase))
         return "" if INVENTIONS.search(texte) else texte
 
 
@@ -79,7 +94,7 @@ lis mes mails|mes mails|mes mails importants|mes rappels|mes démarches|mes rend
 enregistre ce qui vient de se passer|garde ce moment|fais un clip|clippe ça|filme ma partie|filme mon écran|arrête de filmer|arrête l'enregistrement|prends une capture d'écran|regarde mon écran
 ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|coupe tes bruits|remets tes bruits|libère la carte graphique|tableau de bord
 mets-toi à jour|mise à jour|cherche une mise à jour|les nouveautés|les actualités|montre mes comptes|branche mes comptes|gère mes comptes|ouvre le guide|ouvre la liste des commandes|le guide|montre le guide|ouvre le tableau de bord|ouvre gaming guard|comment va le PC|comment va mon PC
-parle plus fort|parle moins fort|monte ta voix|baisse ta voix|change de voix|montre tes voix|mets la voix du garçon|mets la voix de la fille|mets la voix de l'homme|mets la voix de la femme
+redémarre-toi|branche ma télé|connecte ma télé|reprends la musique|remets la musique|parle plus fort|parle moins fort|monte ta voix|baisse ta voix|change de voix|montre tes voix|mets la voix du garçon|mets la voix de la fille|mets la voix de l'homme|mets la voix de la femme
 libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi|branche mon iPhone|connecte mon iPhone|branche mon téléphone|connecte mon téléphone""".replace("\n", "|").split("|")
 SONS = [(re.compile(motif), son) for motif, son in (
     (r"\b(?:t'es|tes|est|es|et|ai|ait|aies?)\b", lambda m: "te" if m[0][0] == "t" else "e"), (r"['’ -]", " "), (r"ph", "f"), (r"th", "t"), (r"(?<![cs])h", ""), (r"e?aux?\b|e?au", "o"), (r"oi", "wa"), (r"ou", "U"), (r"qu|k|q|c(?=[aouUlr])|c\b", "k"), (r"c(?=[eiy])|ss|ç", "s"),

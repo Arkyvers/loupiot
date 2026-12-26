@@ -58,9 +58,17 @@ def main_appuyee():
     return bool(u.GetAsyncKeyState(2 if u.GetSystemMetrics(23) else 1) & 0x8000)  # 23 : souris de gaucher
 
 
+_lieu = None  # le coin de l'écran où sont ses yeux
+
+
+def son_ecran():
+    """L'écran où sont ses yeux : ce qu'il ouvre s'ouvre là."""
+    return next((e for e in QApplication.screens() if [e.geometry().x(), e.geometry().y()] == _lieu), QApplication.primaryScreen())
+
+
 def cote(widget):
     """D'où vient son bruit : de -1, tout à gauche de l'écran, à 1."""
-    ecran = QApplication.primaryScreen().geometry()
+    ecran = (widget.screen() or son_ecran()).geometry()
     x = widget.mapToGlobal(QPoint(widget.width() // 2, 0)).x()
     return max(-1.0, min(1.0, (x - ecran.center().x()) / (ecran.width() / 2))) * .7
 
@@ -481,7 +489,7 @@ class Carte(QWidget):
         getattr(self, "_" + contenu["forme"])(pile)
         self.corps.setFixedHeight(self.corps.layout().heightForWidth(self.l) if self.corps.layout().hasHeightForWidth() else self.corps.sizeHint().height())
         self.h = self.corps.height()
-        ecran = QApplication.primaryScreen().geometry()
+        ecran = son_ecran().geometry()
         self.setGeometry(ecran.x() + (ecran.width() - self.l) // 2 - MARGE, ecran.y(), self.l + 2 * MARGE, HAUT + self.h + MARGE)
         self.depart, self.arrivee = QRectF(MARGE + self.l / 2 - 58, HAUT, 116, 34), QRectF(MARGE, HAUT, self.l, self.h)
         self._photographier()
@@ -587,7 +595,7 @@ class Carte(QWidget):
         self.a3 = anime(0.0, 1.0, 380, QEasingCurve.Type.OutBack, self._naitre, bruit=("detache", 1, cote(self)))
         if not glisser:  # elle glisse à droite, pour laisser la place sous les yeux
             Carte.posees = (Carte.posees + 1) % 5
-            ecran = QApplication.primaryScreen().availableGeometry()
+            ecran = (self.screen() or son_ecran()).availableGeometry()
             but = QPoint(ecran.right() - self.width() - 10, min(ecran.y() + 60 + 46 * Carte.posees, ecran.bottom() - self.height()))
             self.tirer(QPointF(self.width() / 2, HAUT + TETE / 2), tenue=False)
             self.a4 = anime(QPointF(self.pos()), QPointF(but), 520, QEasingCurve.Type.OutBack, lambda q: self.move(q.toPoint()))
@@ -807,14 +815,20 @@ class Carte(QWidget):
         haut.addWidget(valeur)
         curseur = QSlider(Qt.Orientation.Horizontal, minimum=2, maximum=20, pageStep=2, value=round(pour_cent / 10))
         curseur.setAccessibleName("Son volume")
-        self.volume_choisi = QTimer(self, singleShot=True, interval=350, timeout=lambda: dire(geste="volume", valeur=curseur.value() * 10))
+        dit = [curseur.value()]
+
+        def choisir():
+            if curseur.value() != dit[0]:
+                dit[0] = curseur.value()
+                dire(geste="volume", valeur=dit[0] * 10)
+        self.volume_choisi = QTimer(self, singleShot=True, interval=350, timeout=choisir)
 
         def bouger(cran):
             valeur.setText(f"{cran * 10} %")
             if not curseur.isSliderDown():
                 self.volume_choisi.start()
         curseur.valueChanged.connect(bouger)
-        curseur.sliderReleased.connect(self.volume_choisi.timeout.emit)
+        curseur.sliderReleased.connect(lambda: (self.volume_choisi.stop(), self.volume_choisi.timeout.emit()))  # le clic sur la barre l'avait lancé : il parlerait deux fois
         dedans.addLayout(haut)
         dedans.addWidget(curseur)
         pile.addWidget(ligne)
@@ -1156,8 +1170,7 @@ class Fenetre(Carte):
         super().__init__({"forme": "fenetre"}, lambda *_, **__: bureau.fenetre_fermee())
         self.detachee, self.yeux, self.prete = True, 1.0, True
         self.setWindowTitle(bureau.nom)
-        ecran = QApplication.primaryScreen().availableGeometry()
-        self.move(self.x(), ecran.y() + 60)  # juste sous les yeux
+        self.move(self.x(), son_ecran().availableGeometry().y() + 60)  # juste sous les yeux
         self.oeil.start()
 
     def _photographier(self):
@@ -1448,6 +1461,7 @@ class Icone(QSystemTrayIcon):
         self.menu.addAction("Signaler un problème", lambda: dire(geste="probleme"))
         self.bruits = self.menu.addAction("Couper ses bruits", lambda: dire(geste="bruits"))
         self.demarrage = self.menu.addAction("Démarrer avec Windows", lambda: dire(geste="demarrage"))
+        self.menu.addAction("Redémarrer", lambda: dire(geste="redemarrer"))
         self.quitter = self.menu.addAction("Fermer", lambda: dire(geste="quitter"))
         self.setContextMenu(self.menu)
         self.activated.connect(lambda raison: raison == self.ActivationReason.Trigger and montrer())
@@ -1499,7 +1513,9 @@ class Bureau(QObject):
         threading.Thread(target=lambda: (bruits.pygame.mixer.quit(), bruits.preparer(bruits.FENETRES, sortie)), daemon=True).start()
 
     def traiter(self, ligne):
+        global _lieu
         m = json.loads(ligne)
+        _lieu = m.get("lieu", _lieu)
         if not isinstance(m.get("carte", {}), dict):
             return
         if m.get("muette"):
@@ -1531,12 +1547,12 @@ class Bureau(QObject):
             echelle = QApplication.primaryScreen().devicePixelRatio()  # l'assistant compte en vrais points, Qt en points logiques
             for c in m["curseurs"]:
                 if c["id"] not in self.curseurs:  # ils naissent sous les yeux
-                    haut = QApplication.primaryScreen().geometry()
+                    haut = son_ecran().geometry()
                     self.curseurs[c["id"]] = Curseur(c["id"], haut.center().x(), haut.y() + 30)
                 self.curseurs[c["id"]].aller(c["x"] / echelle, c["y"] / echelle, c["clic"], c["texte"])
             if not m["curseurs"]:
                 for c in self.curseurs.values():
-                    haut = QApplication.primaryScreen().geometry()
+                    haut = son_ecran().geometry()
                     c.rentrer(haut.center().x(), haut.y() + 30)  # et y retournent
                 self.curseurs = {}
         elif m.get("ordre") == "detacher" and self.attachee:

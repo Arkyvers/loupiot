@@ -1,14 +1,15 @@
 """Les yeux de JARVIS : une petite île noire en haut de l'écran. Elle laisse passer les clics et s'efface sous la souris."""
 import ctypes
+import gc
 import math
 import random
 import re
+import sys
 import textwrap
 import threading
 import time
 from ctypes import wintypes
 
-import numpy as np
 import psutil
 import win32api
 import win32con
@@ -26,6 +27,7 @@ FIN = 2 if ZOOM >= 1.5 and (2 * ZOOM).is_integer() else 4  # le dessin est fait 
 TRAIT = round(FIN * ZOOM)  # points dessinés par point logique
 TAILLE = LARGEUR * TRAIT // FIN, HAUTEUR * TRAIT // FIN  # la fenêtre, en vrais points d'écran
 SOMMEIL = 300
+LOIN = -32000, -32000  # hors de vue, où que soient les écrans
 LETTRES = 52  # par ligne de texte affichée
 AMBIANCES = (("musique", r"spotify|deezer"), ("film", r"netflix|youtube|twitch|disney|crunchyroll|prime video|vlc"),
              ("concentre", r"code\.exe|visual studio|powershell|terminal|claude|blender|unreal"), ("curieux", r"discord|whatsapp|messenger"))
@@ -36,6 +38,8 @@ _base, _parole, _accord, _bref = "reveil", None, None, None  # _parole : (texte,
 _saluee = False
 _silence = False  # ce qui se passe vient du téléphone : personne n'est peut-être devant le PC
 _ton = "calme"  # l'humeur de la phrase qu'elle dit
+suivre_souris = True  # faux : elle reste sur l'écran principal
+_lieu = 0, 0  # le coin de l'écran où elle est, ou vers lequel elle va : ses cartes s'y ouvrent
 discret = lambda: False  # jarvis_vocal y met la question « ce fil travaille-t-il pour le téléphone ? »
 _dernier = time.monotonic()
 
@@ -45,6 +49,10 @@ def _noter(**valeurs):
     with _verrou:
         globals().update(valeurs)
         _dernier = time.monotonic()
+
+
+def lieu():
+    return _lieu
 
 
 def statut(texte):
@@ -289,6 +297,66 @@ def visage(humeur, e):
                 "fatigue": dict(o=.42 + .12 * s(e * .8), y=2, joie=-.25), "reveil": dict(o=.1, x=0, y=3, large=1.15), "coup d'oeil": dict(x=9 if e % 1.5 < .75 else -9, o=1.1)}.get(humeur, {}), {}
 
 
+# --- La ninja : d'un écran à l'autre, elle se replie dans un nuage et ressort d'un autre, là-bas
+
+PLIEE, NINJA, FUMEE = .12, .46, .5  # secondes : quand elle a disparu d'ici et surgit là-bas ; quand tout est fini là-bas ; ce que dure un nuage
+ECLATE = .025  # quand la fumée part, avant qu'elle ait fini de se plier
+BOUFFEES = (0, 22, 17), (17, 20, 15.5), (34, 24, 13.5), (51, 20, 11), (66, 24, 8), (79, 19, 5), (9, 36, 10), (27, 37, 9.5), (45, 35, 7), (60, 35, 4.5)  # (écart au milieu, hauteur, rayon), des deux côtés
+
+
+def pli(e):
+    """(largeur, hauteur) de l'île, 1 au repos. Elle se ramasse, se ferme en une fente et disparaît ; là-bas elle se déplie d'un coup, en dépassant un peu."""
+    if e < PLIEE:
+        return 1 + .14 * pic(e, .04, .04) - 1.14 * elan(e, .05, .07), 1 + .1 * pic(e, .015, .025) - marche(e, .02, .08) * .93
+    return bondit(e, PLIEE + .02, .2), bondit(e, PLIEE + .045, .2)
+
+
+def _masse(p, decale):
+    """La fumée en noir et blanc : des bouffées floues que l'on durcit ensuite. Voisines, elles fondent l'une dans l'autre comme des gouttes."""
+    loin, z = 1 - (1 - p) ** 3.4, ZOOM
+    fumee = Image.new("L", (round(212 * z), TAILLE[1]))
+    d, milieu = ImageDraw.Draw(fumee), fumee.width / 2
+    for k, (x0, y0, r0) in enumerate(BOUFFEES):
+        for sens in (-1, 1):
+            reste = 1 - max(0.0, p - .1 - .035 * ((k * 5 + (sens > 0) * 3) % 8)) ** 1.5 / .55  # elles ne s'émiettent pas toutes ensemble
+            r = (r0 * (.45 + .62 * loin) * max(0.0, reste) - 2.4 * decale) * z
+            if r > 1:
+                x, y = milieu + sens * x0 * (.62 + .46 * loin) * z - 1.6 * decale * z, (y0 - 5 * p - 2.2 * decale) * z  # elle monte un peu en se dissipant
+                d.ellipse((x - r, y - r, x + r, y + r), fill=255)
+    return fumee.filter(ImageFilter.GaussianBlur(2.6 * z)).point(lambda a: max(0, min(255, (a - 92) * 5)))
+
+
+_nuages = {}  # les images de la fumée, faites d'avance pendant qu'elle se repose : trois millisecondes chacune, trop pour un écran à 120 Hz
+COMBIEN = round(FUMEE * 120)
+
+
+def _nuage(p):
+    """La fumée où elle disparaît : elle éclate, s'arrondit, puis se défait. `p` de 0 à 1."""
+    k = max(0, min(COMBIEN - 1, int(p * COMBIEN)))
+    if k not in _nuages:
+        p = (k + .5) / COMBIEN
+        fond, masses = 1 - marche(p, .45, .55), [_masse(p, decale) for decale in (0, 1)]
+        image, clair = (Image.new("RGBA", masses[0].size, couleur) for couleur in ((196, 206, 228, 0), (250, 252, 255, 0)))  # l'ombre dessous, la lumière dessus
+        for couche, masse in zip((image, clair), masses):
+            couche.putalpha(masse.point(lambda a: int(a * .96 * fond)))
+        _nuages[k] = Image.alpha_composite(image, clair)
+    return _nuages[k]
+
+
+def _au_milieu(image):
+    entiere = Image.new("RGBA", TAILLE)
+    entiere.paste(image, ((TAILLE[0] - image.width) // 2, 0))
+    return entiere
+
+
+def _replier(image, large, haute, y):
+    """L'île entière, yeux et mots compris, étirée ou tassée autour de son milieu."""
+    vide, l, h = Image.new("RGBA", image.size), round(image.width * large), round(image.height * haute)
+    if l > 8 and h > 2:
+        vide.paste(image.convert("RGBa").resize((l, h), Image.Resampling.BILINEAR).convert("RGBA"), ((image.width - l) // 2, round(y * (1 - haute))))
+    return vide
+
+
 def _sur_noir(couleur, force):
     """Une couleur pâlie mais opaque : un vrai transparent laisserait voir l'écran à travers l'île."""
     return (*(int(c * max(0, min(1, force))) for c in couleur), 255)
@@ -312,6 +380,7 @@ class Dessin:
         self.police, self.petite = ImageFont.truetype("seguisb.ttf", 15 * TRAIT), ImageFont.truetype("seguisb.ttf", 11 * TRAIT)
         self.cligne, self.ecrit, self.dernier, self.pochoir = time.monotonic() + 3, "", None, (None, None)
         self.humeur, self.depuis, self.vu, self.geste, self.bruits = None, 0.0, -1.0, {}, []  # bruits : ceux qui tombent sur cette image
+        self.ninja = None  # secondes depuis qu'elle a commencé à disparaître
 
     def vers(self, dt, **cibles):
         for cle, cible in cibles.items():
@@ -443,6 +512,9 @@ class Dessin:
         pouf = (e - debut) / duree if duree and debut < e < debut + duree else 0
         anime = anime or (anneau or pouf) and t
         etat = (humeur, anime, self.ecrit if texte else "", *(round(v[c] * n) for c, n in (("l", 3), ("h", 3), ("o", 40), ("x", 5), ("y", 5), ("bx", 5), ("by", 5), ("texte", 60), ("voile", 60), ("halo", 40), ("joie", 40), ("clin", 40), ("large", 40), ("joues", 30), ("coeur", 40))))
+        if self.ninja is not None:  # le regard plissé d'une ninja, en partant et juste après être arrivée
+            v["o"] *= 1 - .72 * (marche(self.ninja, 0, .04) if self.ninja < PLIEE else 1 - marche(self.ninja, PLIEE + .18, .1))
+            etat = etat, self.ninja
         if etat == self.dernier:
             return None
         self.dernier = etat
@@ -498,9 +570,15 @@ class Dessin:
             net = Image.alpha_composite(blanc, net)
         if v["voile"] < .99:
             net.putalpha(net.getchannel("A").point(lambda a: int(a * max(0, v["voile"]))))
-        entiere = Image.new("RGBA", TAILLE)
-        entiere.paste(net, ((TAILLE[0] - net.width) // 2, 0))
-        return entiere
+        if self.ninja is not None:
+            net = _replier(net, *pli(self.ninja), (haut + h / 2) / FIN)
+            if 0 < (p := (self.ninja - PLIEE) / (FUMEE * .68)) < 1:  # le nuage d'où elle surgit, derrière elle
+                petite = _nuage(p)
+                ensemble = Image.new("RGBA", (max(net.width, petite.width), net.height))  # une phrase à l'écran : elle est plus large que son nuage
+                ensemble.paste(petite, ((ensemble.width - petite.width) // 2, 0))
+                ensemble.alpha_composite(net, ((ensemble.width - net.width) // 2, 0))
+                net = ensemble
+        return _au_milieu(net)
 
 
 MANIES = {"clin": 1.1, "coup d'oeil": 1.5, "baille": 1.6, "content": 3 * SAUT, "s'étire": 1.5, "eternue": 1.5, "chantonne": 2.4}  # {ce qu'elle fait quand elle s'ennuie : secondes}
@@ -545,6 +623,105 @@ class Cachette:
         return self.scene if self.scene and t < self.fin and (humeur is None or humeur in CALMES) else humeur
 
 
+def _ecran_sous(x, y):
+    """(son numéro pour Windows, sa place) : l'écran où se trouve ce point, ou le plus proche."""
+    ecran = win32api.MonitorFromPoint((x, y), win32con.MONITOR_DEFAULTTONEAREST)
+    return int(ecran), win32api.GetMonitorInfo(ecran)["Monitor"]
+
+
+class Voyage:
+    """Elle suit la souris d'un écran à l'autre, vite et sans bruit : elle disparaît en ninja et surgit en haut au milieu du bon écran, quelle que soit leur disposition (choix d'Untel, 26/12/2026)."""
+    PATIENCE = .09  # secondes : la souris ne fait peut-être que passer
+
+    def __init__(self, x, y):
+        self.numero, self.place = _ecran_sous(x, y) if suivre_souris else _ecran_sous(0, 0)
+        self.x, self.y = self.milieu(self.place)
+        self.debut, self.dehors, self.ninja = None, None, None  # ninja : secondes depuis qu'elle a commencé à disparaître
+        _noter_lieu(self.place)
+
+    @staticmethod
+    def milieu(place):
+        return place[0] + (place[2] - place[0] - TAILLE[0]) // 2, place[1]
+
+    def attendue(self, t, x, y, relire=False):
+        """L'écran où elle devrait être, ou None si c'est le sien ou si la souris vient à peine d'en changer. `relire` : les écrans ont pu être déplacés dans Windows sans que la souris bouge."""
+        if self.ninja is not None:
+            return None  # un tour à la fois
+        if not suivre_souris:
+            x, y = 0, 0  # le coin de l'écran principal
+        dedans = self.place[0] <= x < self.place[2] and self.place[1] <= y < self.place[3]
+        if dedans:
+            self.dehors = None
+            if not relire:
+                return None
+        else:
+            self.dehors = self.dehors or t
+            if t - self.dehors < self.PATIENCE:
+                return None
+        ecran = _ecran_sous(x, y)
+        return ecran if ecran[1] != self.place else None
+
+    def partir(self, t, ecran, saute=False):
+        """`saute` : personne ne la voit, elle change de place sans rien montrer."""
+        self.numero, self.place, self.dehors = *ecran, None
+        self.debut, self.ninja = (None, None) if saute else (t, 0.0)
+        if saute:
+            self.x, self.y = self.milieu(self.place)
+        _noter_lieu(self.place)
+
+    def avancer(self, t):
+        if self.ninja is None:
+            return
+        self.ninja = t - self.debut
+        if self.ninja >= PLIEE:
+            self.x, self.y = self.milieu(self.place)
+        if self.ninja >= NINJA:
+            self.ninja = self.debut = None
+
+
+class _Carte(ctypes.Structure):  # D3DKMT_OPENADAPTERFROMHDC
+    _fields_ = [("dc", wintypes.HDC), ("carte", wintypes.UINT), ("bas", wintypes.DWORD), ("haut", wintypes.LONG), ("source", wintypes.UINT)]
+
+
+class Balayage:
+    """Le rythme exact d'un écran : une image à chaque balayage, ni saccade ni image en double. Mesuré le 26/12/2026 : 8,33 ms à 0,2 près à 120 Hz, contre 6 à 19 en attendant Windows."""
+    def __init__(self, *numeros):
+        self.gdi, self.quoi, self.image_s = ctypes.windll.gdi32, None, 1 / 120
+        try:
+            noms = [win32api.GetMonitorInfo(n)["Device"] for n in numeros]
+            cadences = [win32api.EnumDisplaySettings(nom, win32con.ENUM_CURRENT_SETTINGS).DisplayFrequency for nom in noms]
+        except win32api.error:  # un écran vient de s'éteindre
+            return
+        vite = cadences.index(max(cadences))  # deux écrans différents : le plus rapide des deux
+        self.image_s = 1 / max(50, cadences[vite])
+        self.gdi.CreateDCW.restype, self.gdi.CreateDCW.argtypes = wintypes.HDC, [wintypes.LPCWSTR] * 3 + [ctypes.c_void_p]
+        self.gdi.DeleteDC.argtypes = [wintypes.HDC]
+        carte = _Carte(dc=self.gdi.CreateDCW(noms[vite], noms[vite], None, None))
+        ouverte = self.gdi.D3DKMTOpenAdapterFromHdc(ctypes.byref(carte)) == 0
+        self.gdi.DeleteDC(carte.dc)
+        self.quoi = (wintypes.UINT * 3)(carte.carte, 0, carte.source) if ouverte else None
+
+    def attendre(self):
+        if not self.quoi or self.gdi.D3DKMTWaitForVerticalBlankEvent(self.quoi):
+            time.sleep(self.image_s)  # un écran virtuel n'a pas de balayage
+
+    def fermer(self):
+        if self.quoi:
+            self.gdi.D3DKMTCloseAdapter((wintypes.UINT * 1)(self.quoi[0]))
+
+
+def _au_premier_rang(oui):
+    """Le temps d'un voyage, rien ne passe devant ce fil : ni le ménage de Python, ni les autres fils, ni les autres programmes."""
+    gc.disable() if oui else gc.enable()
+    sys.setswitchinterval(.0005 if oui else .005)
+    ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), 2 if oui else 0)
+
+
+def _noter_lieu(place):
+    global _lieu
+    _lieu = place[0], place[1]
+
+
 class _Entete(ctypes.Structure):
     _fields_ = [("taille", wintypes.DWORD), ("l", wintypes.LONG), ("h", wintypes.LONG), ("plans", wintypes.WORD), ("bits", wintypes.WORD),
                 ("reste", wintypes.DWORD * 6)]
@@ -552,13 +729,18 @@ class _Entete(ctypes.Structure):
 
 class _Fenetre:
     """Une fenêtre sans cadre, transparente point par point, toujours devant et insensible aux clics."""
+    vivantes = []
+
     def __init__(self):
         classe = win32gui.WNDCLASS()
         classe.lpszClassName, classe.lpfnWndProc = "JARVIS-ilot", {}
-        win32gui.RegisterClass(classe)
+        try:
+            win32gui.RegisterClass(classe)
+        except win32gui.error:
+            pass  # elle renaît après une erreur : Windows la connaît déjà
         style = win32con.WS_EX_LAYERED | win32con.WS_EX_TRANSPARENT | win32con.WS_EX_TOPMOST | win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_NOACTIVATE
-        self.x = (win32api.GetSystemMetrics(0) - TAILLE[0]) // 2
-        self.h = win32gui.CreateWindowEx(style, "JARVIS-ilot", "", win32con.WS_POPUP, self.x, 0, *TAILLE, 0, 0, 0, None)
+        self.x, self.y = LOIN  # jusqu'à sa première image
+        self.h = win32gui.CreateWindowEx(style, "JARVIS-ilot", "", win32con.WS_POPUP, self.x, self.y, *TAILLE, 0, 0, 0, None)
         gdi = ctypes.windll.gdi32
         gdi.CreateDIBSection.restype = wintypes.HBITMAP
         gdi.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD]
@@ -567,20 +749,42 @@ class _Fenetre:
         entete = _Entete(40, TAILLE[0], -TAILLE[1], 1, 32)
         win32gui.SelectObject(self.dc, gdi.CreateDIBSection(self.dc, ctypes.byref(entete), 0, ctypes.byref(self.points), None, 0))
         win32gui.ShowWindow(self.h, win32con.SW_SHOWNOACTIVATE)
+        _Fenetre.vivantes.append(self)
+
+    def fermer(self):
+        _Fenetre.vivantes.remove(self)
+        try:
+            win32gui.DestroyWindow(self.h)
+        except win32gui.error:
+            pass
+
+    def placer(self, x, y):
+        """Vrai si elle vient de bouger."""
+        bouge, self.x, self.y = (x, y) != (self.x, self.y), x, y
+        return bouge
 
     def montrer(self, image):
-        p = np.asarray(image).astype(np.uint16)
-        p[..., :3] = p[..., :3] * p[..., 3:] // 255  # Windows attend des couleurs déjà multipliées par la transparence
-        octets = p[..., [2, 1, 0, 3]].astype(np.uint8).tobytes()
+        """None : la même image, ailleurs."""
+        if image is None:
+            win32gui.SetWindowPos(self.h, 0, self.x, self.y, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+            return
+        octets = image.convert("RGBa").tobytes("raw", "BGRa")  # Windows attend des couleurs déjà multipliées par la transparence
         ctypes.memmove(self.points, octets, len(octets))
-        win32gui.UpdateLayeredWindow(self.h, self.ecran, (self.x, 0), TAILLE, self.dc, (0, 0), 0, (win32con.AC_SRC_OVER, 0, 255, win32con.AC_SRC_ALPHA), win32con.ULW_ALPHA)
+        win32gui.UpdateLayeredWindow(self.h, self.ecran, (self.x, self.y), TAILLE, self.dc, (0, 0), 0, (win32con.AC_SRC_OVER, 0, 255, win32con.AC_SRC_ALPHA), win32con.ULW_ALPHA)
 
 
-def _devant():
-    """(programme et titre de la fenêtre active, plein écran). Rien n'est gardé ni envoyé."""
+def _souris():
+    try:
+        return win32gui.GetCursorPos()
+    except win32gui.error:  # écran verrouillé
+        return _lieu[0], _lieu[1] + 999
+
+
+def _devant(ecran):
+    """(programme et titre de la fenêtre active, y a-t-il un jeu ou un film en grand sur cet écran). Rien n'est gardé ni envoyé."""
     try:
         f = win32gui.GetForegroundWindow()
-        return f"{psutil.Process(win32process.GetWindowThreadProcessId(f)[1]).name()} {win32gui.GetWindowText(f)}", jeux.plein_ecran(principal=True)
+        return f"{psutil.Process(win32process.GetWindowThreadProcessId(f)[1]).name()} {win32gui.GetWindowText(f)}", jeux.plein_ecran(sur=ecran)
     except (psutil.Error, win32gui.error, ValueError):
         return "", False
 
@@ -589,32 +793,80 @@ VIFS = {*SCENES, "entend", "content", "amour", "alerte", "montre", "tourni", "at
 
 
 def animer(fin=None):
-    """Boucle de l'île, à lancer dans son propre fil."""
-    fenetre, dessin, manies, cachette = _Fenetre(), Dessin(), Manies(time.monotonic()), Cachette(time.monotonic())
-    programme, plein, vu, avant, devant = "", False, 0.0, time.monotonic(), 0.0
+    """L'île, à lancer dans son propre fil. Une erreur de Windows (écran éteint, session verrouillée) ne la fait pas disparaître jusqu'au redémarrage : elle renaît."""
+    while True:
+        try:
+            return _vivre(fin)
+        except Exception as e:
+            print("Ses yeux :", type(e).__name__, e)
+            _au_premier_rang(False)
+            for fenetre in list(_Fenetre.vivantes):
+                fenetre.fermer()
+            time.sleep(1)
+
+
+def _vivre(fin):
+    fenetre, dessin, manies, cachette, voyage = _Fenetre(), Dessin(), Manies(time.monotonic()), Cachette(time.monotonic()), Voyage(*_souris())
+    programme, plein, vu, avant, devant, humeur, balayage = "", False, 0.0, time.monotonic(), 0.0, "calme", None
+    relire, debut, fumee, bouffee = False, time.monotonic(), None, None  # la fenêtre du nuage laissé derrière elle, faite au premier besoin ; quand il a éclaté
     image_s = 1 / max(60, min(144, win32print.GetDeviceCaps(fenetre.ecran, 116)))  # la vitesse de l'écran (VREFRESH)
     while not fin or time.monotonic() < fin:
         t = time.monotonic()
         if t - vu > 1:
-            programme, plein, vu = *_devant(), t
+            voyage.numero, relire = _ecran_sous(voyage.x + TAILLE[0] // 2, voyage.y + 1)[0], True  # Windows change ces numéros quand un écran s'éteint, se rallume ou se déplace
+            programme, plein, vu = *_devant(voyage.numero), t
         if t - devant > (.03 if _carte else 1):  # les yeux restent au-dessus de la carte qui s'ouvre
             devant = t
             win32gui.SetWindowPos(fenetre.h, win32con.HWND_TOPMOST, 0, 0, 0, 0, win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+        sx, sy = _souris()
+        if not _carte and (ecran := voyage.attendue(t, sx, sy, relire)):  # une carte ouverte sous ses yeux la retient
+            programme, occupe = _devant(ecran[0])
+            if humeur is not None and occupe:  # un jeu occupe l'autre écran : elle s'efface ici au lieu de lui passer devant
+                plein, vu = True, t
+            else:  # partie devant un jeu, elle réapparaît là-bas sans rien montrer ici
+                if humeur is not None:
+                    if not balayage:
+                        balayage = Balayage(voyage.numero, ecran[0])
+                        _au_premier_rang(True)
+                        balayage.attendre()
+                    fumee = fumee or _Fenetre()
+                    win32gui.SetWindowPos(fumee.h, win32con.HWND_TOPMOST, 0, 0, 0, 0, win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+                    fumee.placer(voyage.x, voyage.y)
+                    bouffee = time.monotonic() + ECLATE
+                t = time.monotonic()
+                voyage.partir(t, ecran, saute=humeur is None)
+                plein, vu = occupe, t
+        relire = False
+        voyage.avancer(t)
+        dessin.ninja = voyage.ninja
+        if bouffee and t >= bouffee:  # la fumée reste sur l'ancien écran pendant qu'elle surgit sur l'autre
+            p = (t - bouffee) / FUMEE
+            if p < 1:
+                fumee.montrer(_au_milieu(_nuage(p)))
+            else:  # dissipée : rangée hors de vue
+                fumee.placer(*LOIN)
+                fumee.montrer(None)
+                bouffee = None
+        if balayage and voyage.ninja is None and not bouffee:
+            _au_premier_rang(False)
+            balayage = balayage.fermer()
         humeur, texte = choisir(t, programme, plein)
-        try:
-            sx, sy = win32gui.GetCursorPos()
-        except win32gui.error:  # écran verrouillé
-            sx, sy = 0, 999
         manies.suivre(humeur, t, sx)
         humeur = cachette.suivre(humeur, plein, t)
-        ecart, sy = (sx - fenetre.x - TAILLE[0] / 2) / ZOOM, sy / ZOOM
-        dessous = sy < 56 and abs(ecart) < dessin.v["l"] / 2 + 14
+        ecart, sy = (sx - voyage.x - TAILLE[0] / 2) / ZOOM, (sy - voyage.y) / ZOOM
+        dessous = 0 <= sy < 56 and abs(ecart) < dessin.v["l"] / 2 + 14
+        bouge = fenetre.placer(voyage.x, voyage.y)
         image = dessin.image(humeur, texte, t, min(.05, t - avant), max(-1, min(1, ecart / 700)), 0 if humeur is None else .15 if dessous else 1, niveau(t), max(0, min(1, sy / 900)))
         avant = t
         if dessin.bruits and bruyante(humeur, programme):
             for bruit in dessin.bruits:
                 bruits.jouer(*bruit)
-        if image:
+        if image or bouge:
             fenetre.montrer(image)
         win32gui.PumpWaitingMessages()
+        if balayage:
+            balayage.attendre()
+            continue
+        if len(_nuages) < COMBIEN and t - debut > 5:  # une image de fumée à la fois : personne ne le voit
+            _nuage(len(_nuages) / COMBIEN + 1e-6)
         time.sleep(max(.002, (.2 if humeur is None else image_s if texte or humeur in VIFS or max(map(abs, dessin.d.values())) > 1 else 1 / 60) - (time.monotonic() - t)))

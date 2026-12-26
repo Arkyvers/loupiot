@@ -69,8 +69,8 @@ def _fenetre(f):
         return None
 
 
-def plein_ecran(principal=False):
-    """Vrai si un jeu, un film ou une présentation occupe l'écran principal, même quand on est passé sur l'autre pour écrire à quelqu'un ; ou, sauf `principal`, l'écran où l'on est.
+def plein_ecran(principal=False, sur=None):
+    """Vrai si un jeu, un film ou une présentation occupe l'écran principal, même quand on est passé sur l'autre pour écrire à quelqu'un ; ou, sauf `principal`, l'écran où l'on est. `sur` : un écran précis, par son numéro pour Windows.
     Windows a sa propre réponse, mais elle compte le calque invisible que NVIDIA pose sur tout l'écran : il suffisait de baisser ses fenêtres pour « jouer »."""
     u = ctypes.windll.user32
     bureau, f = _programme(u.GetShellWindow()), u.GetTopWindow(0)
@@ -78,12 +78,12 @@ def plein_ecran(principal=False):
     for _ in range(3000):  # de haut en bas, la première vraie fenêtre de l'écran principal décide
         if not f:
             break
-        if (vue := _fenetre(f)) and vue[1]:
+        if (vue := _fenetre(f)) and (vue[1] if sur is None else u.MonitorFromWindow(f, 0) == sur):
             if en_grand(vue):
                 return True
             break
         f = u.GetWindow(f, 2)
-    return not principal and en_grand(_fenetre(u.GetForegroundWindow()))
+    return not principal and sur is None and en_grand(_fenetre(u.GetForegroundWindow()))
 
 
 def en_cours():

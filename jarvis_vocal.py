@@ -4,7 +4,7 @@ import mss, numpy as np
 from rapidocr_onnxruntime import RapidOCR
 import pygame, pyautogui, pyperclip, pygetwindow as gw, speech_recognition as sr
 import ctypes, ctypes.wintypes, psutil, sys, win32api, win32event, win32gui, win32process, winerror
-import agenda, bruits, cerveau, coffre, contenus, controle, humeur, ilot, initiative, jugement, led, logo, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, reflexes, secours, sauvegarde, son as son_windows, tele, telephone, timbre, tournures, veille, voix, vue
+import agenda, bruits, bureau, cerveau, coffre, contenus, controle, humeur, ilot, initiative, jugement, led, logo, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, reflexes, secours, sauvegarde, son as son_windows, tele, telephone, timbre, tournures, veille, voix, vue
 from accord import Accord, est_oui, executer_code
 from affichage import Affichage
 from Workspace.assistant_local import normaliser
@@ -1192,6 +1192,8 @@ def geste_carte(geste):
         basculer_demarrage()
     elif quoi == "reveil":
         arreter_reveil(encore=geste.get("quoi") == "encore")
+    elif quoi == "redemarrer":
+        redemarrer()
     elif quoi == "quitter":
         interrompre()
         partir()
@@ -1203,16 +1205,18 @@ def geste_carte(geste):
 
 cartes = Affichage(geste_carte)
 cartes.discret = distant
+cartes.lieu = ilot.lieu
+ilot.suivre_souris = memoire.reglage("suivre_souris") != "non"
 
-def partir():
-    """Ses cartes rentrent, elle sourit, ferme les yeux et remonte dans le bord de l'écran."""
+def partir(code=0):
+    """Ses cartes rentrent, elle sourit, ferme les yeux et remonte dans le bord de l'écran. `code` : ce que le lanceur doit en comprendre."""
     ilot.demande(None), ilot.parle(None), ilot.reagir("au revoir", 9)
     try:
         cartes.envoyer(fenetre=False)
         cartes.envoyer(ordre="fermer")
         time.sleep(1.3)
     finally:
-        os._exit(0)  # le lanceur comprend que c'est voulu et ne relance rien
+        os._exit(code)  # 0 : c'est voulu, le lanceur ne relance rien
 
 def basculer(quoi):
     global parler_actif, vision_active, micro_actif
@@ -1277,8 +1281,14 @@ def a_la_main(ordre):
     tache = controle.demande(ordre)
     return tache if tache and (memoire.perso() or controle.musique(tache) and ("spotify" in normaliser(ordre) or machine.installe("Spotify"))) else None
 
+def ranger_fenetre(demande):
+    """Changer une fenêtre d'écran, l'agrandir, la fermer… Fermée, elle s'ouvre au bon endroit."""
+    return bureau.faire(*demande, ouvrir=lambda nom: charger_skills().agir({"type": "ouvrir", "texte": nom}, premier_plan, accord.demander))
+
 def piloter(tache):
     global mains_discretes
+    if fenetre := bureau.comprendre(tache):  # déplacer une fenêtre ne demande ni cerveau ni curseur
+        return ranger_fenetre(fenetre)
     with mains:
         mains_discretes = distant()
         maj_statut("Travail sur le PC en cours...")
@@ -1604,7 +1614,7 @@ TOUCHES = {"fenetre": "J", "micro": "M"}
 
 def capacites():
     return ["« Rappelle-moi demain à 10 h d'appeler le garage »", "« Réveille-moi à 7 h »", "« Quel temps fera-t-il demain ? »", "« Quel est le délai pour contester une amende ? »", "« Ouvre YouTube », « cherche une recette de crêpes »",
-            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Parle plus fort », « parle moins fort »", "« Ne me dérange pas pendant une heure »",
+            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Mets Discord sur l'autre écran », « ferme Discord »", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Parle plus fort », « parle moins fort »", "« Ne me dérange pas pendant une heure »",
             "« Coupe ton micro », « ferme-toi »" + (f", ou Ctrl + Alt + {TOUCHES['micro']}" if TOUCHES["micro"] else ""), "Tout le reste : « ouvre le guide »"]
 
 def guide():
@@ -1620,8 +1630,14 @@ def guide():
 
 BRUITS = re.compile(r"(?:(?P<non>coupe|arrete|enleve|eteins|desactive|vire|plus de|sans|je ne veux plus|je veux plus|arrete de faire)|remets|rallume|active|reactive|rends moi|remettre|je veux) (?:moi )?(?:de |tous )?(?:tes|les|ces|des|de)? ?(?:petits? )?(?:bruits?|bruitages?|effets? sonores?|sons? de (?:l'interface|tes yeux|tes fenetres))")
 
+SUIVRE = re.compile(r"(?P<non>(?:ne me suis|me suis) (?:plus|pas)|arrete de (?:me |m'|)?(?:suivre|bouger)(?: (?:partout|ma souris))?|reste (?:sur (?:l'|mon )?ecran principal|la|sur place|ou tu es))|suis (?:moi|ma souris)(?: partout| d'un ecran a l'autre| sur (?:mes|les) (?:deux )?ecrans)?")
+
 def quotidien(mot, ordre):
     """Les petits ordres de tous les jours, compris sans modèle. None : ce n'en est pas un."""
+    if m := SUIVRE.fullmatch(mot):
+        ilot.suivre_souris = not m["non"]
+        memoire.regler("suivre_souris", "non" if m["non"] else "oui")
+        return "D'accord, je reste sur l'écran principal." if m["non"] else "Je te suis d'un écran à l'autre."
     if re.fullmatch(r"(?:tu peux |peux tu )?(?:repete[rz]?|redis(?: moi ca| le)?|redire)(?: s'il te plait)?|tu as dit quoi|qu'est ce que tu as dit", mot):
         return parole or "Je n'ai encore rien dit."
     if re.fullmatch(r"(?:que|qu'est ce que tu) (?:sais|peux)(?: tu)? faire(?: pour moi)?|(?:tu sais|tu peux) faire quoi|a quoi tu sers", mot):
@@ -1674,6 +1690,16 @@ def veut_fermer(mot):
     """« Au revoir », « ferme-toi », « éteins Nova »."""
     nom = re.escape(normaliser(profil.assistant()))
     return re.fullmatch(rf"au revoir(?: {nom})?|(?:arrete|eteins|ferme)(?: toi| {nom})|(?:tu peux |peux tu )?(?:t'arreter|t'eteindre|te fermer)", mot)
+
+def veut_redemarrer(mot):
+    """« Redémarre-toi », « relance Nova », « redémarre » tout court (entendu « redémars » le 26/12/2026 : elle avait noté de redémarrer le PC). Le PC, lui, se nomme : « redémarre le PC »."""
+    nom = re.escape(normaliser(profil.assistant()))
+    return re.fullmatch(rf"(?:redemarre|relance|reboote)[rz]?(?: toi| {nom}| l'appli(?:cation)?)|(?:tu peux |peux tu )?(?:te redemarrer|te relancer)|redemar\w*|ferme toi et (?:rouvre|relance)(?: toi)?", mot)
+
+def redemarrer():
+    interrompre()
+    mise_a_jour.confirmer()  # sinon, dans la première minute d'une nouvelle version, le lanceur croirait à une panne et remettrait l'ancienne
+    partir(mise_a_jour.RELANCE)
 
 def passer_a_colibri():
     """Le gros cerveau, tout entier sur ce PC : meilleur pour agir dans les fenêtres, un peu plus lent pour parler."""
@@ -1760,6 +1786,9 @@ def thread_cerveau():
             arreter_reveil(encore=bool(re.search(r"\bencore\b|minutes", mot)))
             if REPONSE_REVEIL.search(mot):
                 continue
+        if veut_redemarrer(mot) and (source_msg != "Suite" or "toi" in mot):
+            repondre("Je reviens tout de suite.", ordre, a_voix_haute=source_msg != "Téléphone")
+            redemarrer()
         if source_msg in ("Micro", "Texte") and veut_fermer(mot):
             parler('Mise en veille des systèmes. À bientôt Untel.')
             partir()
@@ -1832,6 +1861,9 @@ def thread_cerveau():
             continue
         if (branche := brancher_compte(mot)) is not None:
             repondre(branche, ordre)
+            continue
+        if fenetre := bureau.comprendre(ordre):
+            en_fond(ranger_fenetre, fenetre, a_voix_haute=source_msg != "Téléphone")
             continue
         if (courrier := mails.commander(ordre)) is not None:
             repondre(courrier, ordre, a_voix_haute=source_msg != "Téléphone", local=True)  # jamais transmis à Claude
