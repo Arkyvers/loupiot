@@ -25,6 +25,7 @@ SON MICRO
 SA VOIX
   Change de voix / J'aime pas ta voix       La liste de ses voix : un clic, et il parle avec. Aussi dans son menu, près de l'heure
   Parle avec la voix de la fille            Le garçon, la fille, l'homme ou la femme, sans passer par la liste
+  Parle plus fort / Parle moins fort        Son volume à lui, de 20 à 200 %. « Mets ta voix à 150 », ou le curseur de la liste, marchent aussi
   Son ton                        Il suit la conversation : content pour toi, efficace si tu as un souci, doux le soir
 
 SES MOUVEMENTS ET SES BRUITS

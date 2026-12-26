@@ -13,7 +13,7 @@ import unicodedata
 
 from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
-from PyQt6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSystemTrayIcon, QVBoxLayout, QWidget
 
 try:  # module facultatif : sans lui, la vidéo s'ouvre dans le navigateur ou sur la télé
     from PyQt6.QtWebEngineCore import QWebEngineSettings
@@ -40,6 +40,8 @@ QPlainTextEdit, QLineEdit { background: #161619; border: 2px solid #161619; bord
 QPlainTextEdit#detail { font-family: Consolas; font-size: 12px; background: black; border-color: black; border-radius: 12px; } QWidget#accord { background: #1d1810; border: 2px solid #ffbe46; border-radius: 20px; }
 QPlainTextEdit#detail:focus { border-color: #38383f; } QLabel#gris { color: #a8a8b0; font-size: 12px; } QLabel#section { color: #be82ff; font-size: 12px; font-weight: 600; } QPushButton#lien { text-align: left; border-radius: 16px; padding: 11px 14px; background: #131316; font-weight: 400; } QPushButton#lien:hover { background: #26262c; } QPushButton#eteint { color: #8d8d96; background: #131316; } QPushButton#coupe { color: #ff8a80; background: #2a1616; } QPushButton#envoi { background: white; color: black; border-radius: 20px; padding: 0; font-size: 19px; } QPushButton#envoi:hover { background: #dcdce2; }
 QScrollArea { border: none; } QScrollBar:vertical { width: 6px; } QScrollBar::handle:vertical { background: #38383f; border-radius: 3px; min-height: 30px; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: black; }
+QSlider { min-height: 26px; } QSlider::groove:horizontal { height: 7px; border-radius: 3px; background: #26262c; } QSlider::sub-page:horizontal { height: 7px; border-radius: 3px; background: #6eeba0; }
+QSlider::handle:horizontal { width: 22px; height: 22px; margin: -8px 0; border-radius: 11px; background: white; } QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus { background: #bfe3ff; }
 QMenu { background: black; border: 1px solid #38383f; border-radius: 18px; padding: 7px; } QMenu::item { border-radius: 12px; padding: 9px 20px; } QMenu::item:selected { background: #26262c; }"""
 
 
@@ -774,6 +776,8 @@ class Carte(QWidget):
 
     def _comptes(self, pile):
         """Un compte par ligne : son état, et un bouton pour le brancher ou le débrancher. Un micro ou un casque : `etat` et `bouton` remplacent ces mots."""
+        if "volume" in self.c:
+            self._volume(pile, self.c["volume"])
         for compte in self.c["comptes"]:
             ligne = QWidget(objectName="colonne")
             ligne.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -789,6 +793,31 @@ class Carte(QWidget):
             rang.addWidget(bouton(compte.get("bouton") or "Choisir" if choix or compte.get("bouton") else "Débrancher" if compte["branche"] else "Brancher", lambda c=compte: dire(geste="compte", nom=c["nom"], brancher=bool(c.get("choix")) or not c["branche"]), "" if compte["branche"] else "clair"))
             pile.addWidget(ligne)
         pile.addWidget(texte(self.c.get("note", ""), "doux"))
+
+    def _volume(self, pile, pour_cent):
+        """Le curseur de sa voix, de 20 à 200 % par pas de 10. Il l'essaie quand on le lâche, ou un instant après la dernière touche du clavier."""
+        ligne = QWidget(objectName="colonne")
+        ligne.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        dedans, haut, valeur = QVBoxLayout(ligne), QHBoxLayout(), texte(f"{pour_cent} %", "doux")
+        dedans.setContentsMargins(16, 10, 16, 8)
+        dedans.setSpacing(4)
+        valeur.setFixedWidth(52)  # la place du plus long : rien ne bouge quand le nombre change
+        valeur.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        haut.addWidget(texte("Son volume", "nom"), 1)
+        haut.addWidget(valeur)
+        curseur = QSlider(Qt.Orientation.Horizontal, minimum=2, maximum=20, pageStep=2, value=round(pour_cent / 10))
+        curseur.setAccessibleName("Son volume")
+        self.volume_choisi = QTimer(self, singleShot=True, interval=350, timeout=lambda: dire(geste="volume", valeur=curseur.value() * 10))
+
+        def bouger(cran):
+            valeur.setText(f"{cran * 10} %")
+            if not curseur.isSliderDown():
+                self.volume_choisi.start()
+        curseur.valueChanged.connect(bouger)
+        curseur.sliderReleased.connect(self.volume_choisi.timeout.emit)
+        dedans.addLayout(haut)
+        dedans.addWidget(curseur)
+        pile.addWidget(ligne)
 
     def _texte(self, pile):
         pile.addWidget(texte(self.c["texte"]))
@@ -1415,7 +1444,7 @@ class Icone(QSystemTrayIcon):
         self.micro = self.menu.addAction("Couper le micro", lambda: dire(geste="micro"))
         self.menu.addAction("Mes comptes", lambda: dire(geste="comptes"))
         self.menu.addAction("Mon micro et mon casque", lambda: dire(geste="son"))
-        self.menu.addAction("Sa voix", lambda: dire(geste="timbre"))
+        self.menu.addAction("Sa voix et son volume", lambda: dire(geste="timbre"))
         self.menu.addAction("Signaler un problème", lambda: dire(geste="probleme"))
         self.bruits = self.menu.addAction("Couper ses bruits", lambda: dire(geste="bruits"))
         self.demarrage = self.menu.addAction("Démarrer avec Windows", lambda: dire(geste="demarrage"))
@@ -1488,8 +1517,10 @@ class Bureau(QObject):
             self.icone.demarrage.setText("Ne plus démarrer avec Windows" if self.reglages.get("demarrage") else "Démarrer avec Windows")
             self.icone.bruits.setText("Couper ses bruits" if self.reglages.get("bruits", True) else "Remettre ses bruits")
             bruits.regler(self.reglages.get("volume", 0))
-            if self.reglages.get("sortie", self.sortie) != self.sortie:
-                self.sonoriser(self.reglages["sortie"])
+            gain = self.reglages.get("gain", bruits.gain)
+            if self.reglages.get("sortie", self.sortie) != self.sortie or gain != bruits.gain:
+                bruits.gain = gain
+                self.sonoriser(self.reglages.get("sortie"))
             if self.fenetre:
                 self.fenetre.rafraichir()
         elif "fenetre" in m:

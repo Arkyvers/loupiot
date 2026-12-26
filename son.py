@@ -43,6 +43,12 @@ class _Crete(IUnknown):  # IAudioMeterInformation
     _methods_ = [COMMETHOD([], HRESULT, "GetPeakValue", (["out"], POINTER(c_float), "crete"))]
 
 
+class _Reglage(IUnknown):  # ISimpleAudioVolume : la ligne d'un programme dans le mélangeur de Windows
+    _iid_ = GUID("{87ce5498-68d6-44e5-9215-6da47ef883d8}")
+    _methods_ = [COMMETHOD([], HRESULT, "SetMasterVolume", (["in"], c_float, "niveau"), (["in"], c_void_p, "contexte")), COMMETHOD([], HRESULT, "GetMasterVolume", (["out"], POINTER(c_float), "niveau")),
+                 COMMETHOD([], HRESULT, "SetMute", (["in"], c_int, "coupe"), (["in"], c_void_p, "contexte")), COMMETHOD([], HRESULT, "GetMute", (["out"], POINTER(c_int), "coupe"))]
+
+
 class _Appareil(IUnknown):  # IMMDevice
     _iid_ = GUID("{d666063f-1587-4e43-81f1-b948e807363f}")
     _methods_ = [COMMETHOD([], HRESULT, "Activate", (["in"], POINTER(GUID), "iid"), (["in"], c_uint, "contexte"), (["in"], c_void_p, "options"), (["out"], POINTER(c_void_p), "objet"))]
@@ -76,6 +82,25 @@ def volume(niveau=None):
     return round(reglage.GetMasterVolumeLevelScalar() * 100)
 
 
+def plein_volume():
+    """Remet l'assistant à fond dans le mélangeur de Windows, et lui seul : son volume se règle chez lui. Vrai si Windows le retenait (à 27 % chez Untel le 26/12/2026, sans que rien ne le montre)."""
+    retenu, siens = False, {os.getpid(), *(p.pid for p in psutil.Process().children(recursive=True))}
+    try:
+        sorties = _annuaire().EnumAudioEndpoints(LECTURE, 1)
+        for k in range(sorties.GetCount()):
+            seances = _ouvrir(sorties.Item(k), _Gerant).GetSessionEnumerator()
+            for n in range(seances.GetCount()):
+                seance = seances.GetSession(n)
+                if seance.QueryInterface(_Session).GetProcessId() in siens:
+                    reglage = seance.QueryInterface(_Reglage)
+                    if reglage.GetMasterVolume() < .99 or reglage.GetMute():
+                        reglage.SetMasterVolume(1.0, None), reglage.SetMute(0, None)
+                        retenu = True
+    except (OSError, COMError) as e:
+        print("Mélangeur de Windows :", type(e).__name__, e)
+    return retenu
+
+
 def joue(secondes=.6):
     """Un autre programme fait-il entendre quelque chose en ce moment ? Sa voix et ses bruits à elle ne comptent pas."""
     toutes, siens = _ouvrir(_annuaire().GetDefaultAudioEndpoint(LECTURE, 1), _Gerant).GetSessionEnumerator(), {os.getpid(), *(p.pid for p in psutil.Process().children(recursive=True))}
@@ -100,15 +125,30 @@ def qui_ecoute():
     return numeros - {0}
 
 
+def _lisible(nom):
+    """PyAudio lit parfois les accents de travers : « RÃ©seau » est « Réseau »."""
+    try:
+        return nom.encode("cp1252").decode("utf-8")
+    except UnicodeError:
+        return nom
+
+
 def micros():
-    """{nom: numéro} des micros branchés. Par DirectSound : les noms y sont entiers, et Windows s'occupe de la cadence."""
+    """{nom: numéro} des micros branchés. Le nom entier vient de WASAPI ; le numéro de MME, le chemin de « celui de Windows », où Windows s'occupe de la cadence.
+    Jamais DirectSound : sur un Windows 11 récent, il rend du bruit deux mille fois trop vite (26/12/2026)."""
     import pyaudio
     audio = pyaudio.PyAudio()
     try:
-        api, infos = next((k, i) for k in range(audio.get_host_api_count()) if (i := audio.get_host_api_info_by_index(k))["type"] == pyaudio.paDirectSound)
-        tous = [audio.get_device_info_by_index(k) for k in range(audio.get_device_count())]
-        return {a["name"]: a["index"] for a in tous if a["hostApi"] == api and a["maxInputChannels"] and a["index"] != infos["defaultInputDevice"]}
-    except (OSError, StopIteration):
+        genres = [audio.get_host_api_info_by_index(k)["type"] for k in range(audio.get_host_api_count())]
+        tous = [a for k in range(audio.get_device_count()) if (a := audio.get_device_info_by_index(k))["maxInputChannels"]]
+        entiers, coupes = ([(_lisible(a["name"]), a["index"]) for a in tous if genres[a["hostApi"]] == genre] for genre in (pyaudio.paWASAPI, pyaudio.paMME))
+        trouves = {}
+        for nom, _ in entiers:
+            if memes := [m for m in coupes if nom.startswith(m[0])]:  # MME coupe les noms à 31 lettres
+                trouves[nom] = memes[0][1]
+                coupes.remove(memes[0])  # deux micros presque du même nom : chacun le sien
+        return trouves
+    except OSError:
         return {}
     finally:
         audio.terminate()
@@ -160,11 +200,15 @@ class Guet:
         self._forces = deque()
         self.reconnue, self.debut_voix, self.dernier_fort = False, 0.0, -1e9
         self._blocs, self._forts = deque(), 0
+        self._ouvert, self._recu = None, 0.0
 
     def read(self, n):
         bloc, moment = self.flux.read(n), time.monotonic()
         if not bloc:
             return bloc  # le micro vient de se fermer
+        self._ouvert, self._recu = self._ouvert or moment, self._recu + n / self.cadence
+        if self._recu > 2 * (moment - self._ouvert) + 3:  # trois secondes de son en un instant : ce n'est pas un micro qui écoute
+            raise OSError("ce micro rend du bruit sans attendre")
         energie = float(np.sqrt(np.mean(np.frombuffer(bloc, np.int16).astype(np.float32) ** 2)))
         self._regler(energie, n, moment)
         if energie > self.capteur.energy_threshold:

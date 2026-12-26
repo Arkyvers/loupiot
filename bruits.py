@@ -254,6 +254,7 @@ def _souffles():
 _sons, _boucles, _canaux, _dernier, _allures = {}, [], [], {}, {}
 _verrou, pretes = threading.Lock(), threading.Event()  # pretes : la palette est faite, ou ne se fera pas
 volume = 1.0  # 0 : muette
+gain = 1.0  # ils suivent le volume de sa voix : compté à la fabrication, car un canal ne monte pas plus haut que 1
 _silence = 0.0  # jusqu'à quand se taire
 
 
@@ -279,9 +280,9 @@ def preparer(recettes, sortie=None):
             CADENCE = pygame.mixer.get_init()[0]
             pygame.mixer.set_num_channels(20)
             for nom, (force, recette) in recettes.items():
-                _sons[nom] = _en_points(finir(recette(), force))
+                _sons[nom] = _en_points(finir(recette(), force) * gain)
             if recettes is FENETRES:
-                _boucles.extend([_en_points(son * 10 ** ((force - ressentie(son)) / 20)) for son, force in _souffles()])
+                _boucles.extend([_en_points(son * 10 ** ((force - ressentie(son)) / 20) * gain) for son, force in _souffles()])
         except Exception as e:  # pas de haut-parleur : elle bouge sans bruit
             print("Bruits indisponibles :", type(e).__name__, e, file=sys.stderr)
         pretes.set()

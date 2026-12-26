@@ -25,7 +25,7 @@ Il vit dans deux petits yeux en haut de ton écran. Tu lui parles normalement, i
 
 ## Ses quatre voix
 
-<img src="images/voix.png" alt="Le choix de sa voix : le garçon, la fille, l'homme, la femme, ou l'ancienne voix" width="400">
+<img src="images/voix.png" alt="Le choix de sa voix : un curseur pour son volume, puis le garçon, la fille, l'homme, la femme, ou l'ancienne voix" width="400">
 
 Dis **« change de voix »** et choisis. Chaque voix est un personnage, avec ses mots à lui :
 
@@ -36,6 +36,7 @@ Dis **« change de voix »** et choisis. Chaque voix est un personnage, avec ses
 | **L'homme** | posé et chaleureux | « Merci. Je le ferai encadrer. » |
 | **La femme** | douce et lumineuse | « Merci. On forme une belle équipe. » |
 
+- **Son volume est à lui**, de 20 à 200 % : « parle plus fort », « mets ta voix à 150 », ou le curseur de la liste.
 - **Son ton suit la conversation.** Content pour toi quand tu as une bonne nouvelle, efficace quand tu as un souci, doux le soir, sérieux quand c'est grave. Ses yeux et une petite musique changent avec sa voix.
 - **Tout se fabrique sur ton PC**, sans carte graphique et sans Internet.
 - **Ces voix sont inventées** : elles n'imitent personne. Et Loupiot ne sait pas copier la voix de quelqu'un.

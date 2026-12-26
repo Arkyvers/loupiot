@@ -31,6 +31,7 @@ def verifier_sortie():
     sortie_ouverte = voulue
     threading.Thread(target=bruits.preparer, args=(bruits.YEUX,), daemon=True).start()  # ceux de l'ancienne sortie ne valent plus rien
 
+bruits.gain = voix.facteur(voix.volume())
 try:
     verifier_sortie()
 except pygame.error as e:  # un PC sans haut-parleur : il répond par écrit, et réessaie à chaque phrase
@@ -176,7 +177,7 @@ def jouer(a_dire, coupee, ton=None, suite=None):
             canal.pause() if en_pause else canal.unpause()
         if morceau and not en_pause and (canal.get_queue() is None if fin else not on_me_parle()):  # elle ne lui coupe pas la parole ; puis le canal garde un seul morceau d'avance
             source, secondes, niveaux, ton = morceau
-            niveaux, son = niveaux_voix(source) if niveaux is None else niveaux, pygame.mixer.Sound(source)
+            niveaux, son = niveaux_voix(source) if niveaux is None else niveaux, voix.au_volume(pygame.mixer.Sound(source))
             depart = max(fin, maintenant)
             debut = debut or depart
             forces += [0.0] * (int((depart - debut) / .05) - len(forces))  # la suite s'est fait attendre
@@ -413,14 +414,18 @@ def thread_micro():
     capteur = sr.Recognizer()
     capteur.pause_threshold = 0.6
     capteur.phrase_threshold = 0.2  # « stop », « oui » et « non » durent à peine un quart de seconde
+    en_panne = prevenu = None  # le micro choisi qui ne marche pas : celui de Windows prend sa place, et on ne le dit qu'une fois
     while True:
         if not micro_actif:
             time.sleep(.3)
             continue
+        if rouvrir_micro.is_set():
+            en_panne = prevenu = None
         rouvrir_micro.clear()
         choisi = memoire.reglage("micro_nom")
+        numero, ouvert = son_windows.micros().get(choisi) if choisi and choisi != en_panne else None, time.monotonic()
         try:
-            with sr.Microphone(device_index=son_windows.micros().get(choisi) if choisi else None) as source:
+            with sr.Microphone(device_index=numero) as source:
                 capteur.adjust_for_ambient_noise(source, duration=0.8)
                 capteur.energy_threshold = max(capteur.energy_threshold * 1.4, 400)
                 source.stream = guet = son_windows.Guet(source.stream, source.SAMPLE_RATE, capteur, lambda brut, debut: est_lui(_en_16k(sr.AudioData(brut, source.SAMPLE_RATE, source.SAMPLE_WIDTH)), debut))
@@ -439,6 +444,12 @@ def thread_micro():
                         sons.put((son, debut))
         except Exception as e:
             print("Micro indisponible :", type(e).__name__, e)
+            en_panne = choisi if numero is not None and time.monotonic() - ouvert < 5 else None  # après de bonnes minutes, ce n'est qu'un hoquet : on le reprend
+            if en_panne:
+                if prevenu != choisi:
+                    prevenu = choisi
+                    en_fond(lambda: "Le micro que tu as choisi ne marche pas. J'écoute celui de Windows à la place.")
+                continue
             if micro_pret:
                 micro_pret = False
                 repos()
@@ -902,6 +913,31 @@ def signaler():
                     "texte": "Raconte ce que tu as dit, ce que j'ai fait, et ce que tu attendais. Ajoute ceci, il n'y a rien de personnel :\n\n" + "\n".join(lignes)})
     return "Voilà de quoi le raconter. Rien n'est parti : c'est toi qui l'envoies."
 
+COMME_CA, dernier_cran = "Comme ça, c'est mieux ?", "+"
+
+def regler_voix(cran):
+    """Son volume à lui : « + », « - », « = » pour encore, ou un nombre de 20 à 200. Il répond à ce volume : c'est l'essai."""
+    global dernier_cran
+    if distant():
+        return "Sur ton téléphone, mon volume se règle avec ses boutons."
+    avant, retenu = voix.volume(), son_windows.plein_volume()
+    cran = dernier_cran if cran == "=" else cran
+    if cran in ("+", "-"):
+        dernier_cran = cran
+        voulu = avant if retenu and cran == "+" else max(20, min(200, avant + (20 if cran == "+" else -20)))  # Windows le retenait : libéré, il est déjà bien plus fort
+        if voulu == avant and not retenu:
+            return "Je suis déjà à fond. Monte aussi le son de Windows." if cran == "+" else "Je parle déjà tout bas."
+    else:
+        voulu = cran
+    if voulu != avant:
+        dernier_cran = "+" if voulu > avant else "-"
+    memoire.regler("volume_voix", str(voulu))
+    if bruits.gain != voix.facteur(voulu):
+        bruits.gain = voix.facteur(voulu)
+        threading.Thread(target=bruits.preparer, args=(bruits.YEUX,), daemon=True).start()
+        envoyer_reglages()
+    return COMME_CA
+
 voix_en_route = threading.Lock()
 
 def telecharger_voix():
@@ -928,7 +964,7 @@ def montrer_voix(etat=None):
     """Toutes ses voix, l'ancienne comprise. `etat` : où en est leur téléchargement."""
     choisie, paquet = timbre.choisie(), timbre.a_telecharger()
     lignes = [("", "Ancienne voix", "celle d'avant, la plus légère pour ce PC"), *((cle, fiche["nom"], fiche.get("detail", "")) for cle, fiche in timbre.presentes().items())]
-    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Sa voix", "note": "Choisir la fait parler aussitôt. Tout se fabrique sur ce PC, et son ton change avec ce que tu lui dis.", "comptes": [
+    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Sa voix", "volume": voix.volume(), "note": "Choisir la fait parler aussitôt. Tout se fabrique sur ce PC, et son ton change avec ce que tu lui dis.", "comptes": [
         {"nom": f"voix:{cle}", "titre": nom, "detail": detail, "branche": cle == (choisie or ""), "etat": "Sa voix", "bouton": "Écouter" if cle == (choisie or "") else "Choisir"} for cle, nom, detail in lignes[1:] + lignes[:1]]
         + ([{"nom": "voix:telecharger", "titre": "Ses nouvelles voix", "detail": etat or f"à télécharger une fois, {paquet['taille'] / 1e6:.0f} Mo", "branche": False, "bouton": "Télécharger"}] if paquet else [])})
 
@@ -1148,6 +1184,10 @@ def geste_carte(geste):
         if str(geste.get("nom")).split(":")[0] in ("voix", *SONS):
             interrompre()  # l'essai n'attend pas la fin de sa phrase
         en_fond(changer_compte, geste.get("nom"), geste.get("brancher") is True)
+    elif quoi == "volume":
+        if type(geste.get("valeur")) is int and 20 <= geste["valeur"] <= 200:
+            interrompre()
+            en_fond(regler_voix, geste["valeur"])
     elif quoi == "demarrage":
         basculer_demarrage()
     elif quoi == "reveil":
@@ -1226,7 +1266,7 @@ def basculer_demarrage():
     envoyer_reglages()
 
 def envoyer_reglages():
-    cartes.envoyer(reglages={"micro": micro_actif, "voix": parler_actif, "vue": vision_active, "demarrage": os.path.exists(DEMARRAGE), "bruits": memoire.reglage("bruits") != "non", "volume": bruits.volume, "sortie": sortie_ouverte, "touche": f"Ctrl+Alt+{TOUCHES['micro']}" if TOUCHES["micro"] else ""})
+    cartes.envoyer(reglages={"micro": micro_actif, "voix": parler_actif, "vue": vision_active, "demarrage": os.path.exists(DEMARRAGE), "bruits": memoire.reglage("bruits") != "non", "volume": bruits.volume, "gain": bruits.gain, "sortie": sortie_ouverte, "touche": f"Ctrl+Alt+{TOUCHES['micro']}" if TOUCHES["micro"] else ""})
 
 mains_discretes = False  # ce qu'elles font a été demandé au téléphone ; les curseurs travaillent chacun dans leur fil, qui ne le sait pas
 mains_pc = controle.Controle(lambda question: accord.demander(question, vocal=True), lambda liste: cartes.envoyer(curseurs=liste, **{"muette": True} if mains_discretes else {}),
@@ -1564,7 +1604,7 @@ TOUCHES = {"fenetre": "J", "micro": "M"}
 
 def capacites():
     return ["« Rappelle-moi demain à 10 h d'appeler le garage »", "« Réveille-moi à 7 h »", "« Quel temps fera-t-il demain ? »", "« Quel est le délai pour contester une amende ? »", "« Ouvre YouTube », « cherche une recette de crêpes »",
-            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Ne me dérange pas pendant une heure »",
+            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Parle plus fort », « parle moins fort »", "« Ne me dérange pas pendant une heure »",
             "« Coupe ton micro », « ferme-toi »" + (f", ou Ctrl + Alt + {TOUCHES['micro']}" if TOUCHES["micro"] else ""), "Tout le reste : « ouvre le guide »"]
 
 def guide():
@@ -1682,6 +1722,9 @@ def faire_connaissance():
 def thread_cerveau():
     global derniere_annonce, pris_a
     threading.Thread(target=timbre.prechauffer, daemon=True).start()
+    if memoire.reglage("volume_voix") is None:  # une seule fois : ensuite, le mélangeur de Windows reste à l'utilisateur
+        son_windows.plein_volume()
+        memoire.regler("volume_voix", "100")
     claude.preparer()
     bruits.pretes.wait(2)  # sans quoi elle ouvrirait les yeux en silence
     ilot.saluer()
@@ -1703,6 +1746,7 @@ def thread_cerveau():
             ordre = ordre[nom[1]:].strip(" ,.!?:;-")  # « Nova, monte le son » écrit au clavier
         log_ui(f"Untel ({source_msg})", ordre)
         ordre = INSISTE.sub("", ordre)
+        cran = tournures.sa_voix(ordre, en_reponse=parole == COMME_CA and time.monotonic() - fin_parole < 12)
         if source_msg != "Suite" and not ordres.question_posee():  # sans son nom, ce peut être la télé ; après une question, c'est peut-être un message à recopier
             if lecon := reflexes.commander(ordre):
                 repondre(lecon, ordre, a_voix_haute=source_msg != "Téléphone")
@@ -1775,6 +1819,9 @@ def thread_cerveau():
             continue
         if SIGNALER.fullmatch(mot):
             repondre(signaler(), ordre)
+            continue
+        if cran := cran or tournures.sa_voix(mot):
+            repondre(regler_voix(cran), ordre)
             continue
         if dit := changer_de_voix(mot):
             repondre(dit, ordre)

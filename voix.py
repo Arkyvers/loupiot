@@ -1,6 +1,7 @@
 """La voix de JARVIS : une voix vivante si l'utilisateur en a choisi une (timbre.py) ; sinon Henri, en ligne, ou Tom, sur ce PC, en mode privé ou sans Internet."""
 import asyncio
 import io
+import math
 import sys
 import threading
 import wave
@@ -17,6 +18,44 @@ if not memoire.PARTAGE:
 ICI = Path(__file__).resolve().parent
 EN_LIGNE, LOCALE = ICI / "jarvis_voix.mp3", ICI / "jarvis_voix.wav"
 _une_a_la_fois = threading.Lock()  # le PC et le téléphone parlent parfois ensemble, et espeak, qui découpe les mots, ne supporte pas deux phrases à la fois
+
+
+def volume():
+    """Son volume à lui, de 20 à 200 pour cent."""
+    try:
+        return max(20, min(200, int(memoire.reglage("volume_voix") or 100)))
+    except ValueError:
+        return 100
+
+
+def facteur(pour_cent):
+    """200 s'entend deux fois plus fort que 100, et 50 deux fois moins : dix décibels à chaque fois."""
+    return 10 ** (math.log2(pour_cent / 100) / 2)
+
+
+def amplifier(son, pour_cent):
+    """Ce son (de -1 à 1) à ce volume. Les pics qui dépasseraient sont baissés un instant, avec ce qui les entoure : écrêtés, ils grésilleraient."""
+    import numpy as np
+    son, bloc, autour, plafond = son * facteur(pour_cent), 220, 6, .97  # des pas de 5 ms, et 30 ms de chaque côté : plus long qu'une vibration de la voix, plus court qu'une syllabe
+    crete = np.abs(son).reshape(len(son), -1).max(1)
+    if crete.max(initial=0) <= plafond:
+        return son
+    pics = np.pad(crete, (0, -len(crete) % bloc)).reshape(-1, bloc).max(1)
+    permis = np.lib.stride_tricks.sliding_window_view(np.pad(plafond / np.maximum(pics, plafond), 2 * autour, mode="edge"), 2 * autour + 1).min(1)
+    cloche = np.hanning(2 * autour + 3)[1:-1]
+    retenue = np.convolve(permis, cloche / cloche.sum(), "valid")
+    suivi = np.interp(np.arange(len(son)), (np.arange(len(pics)) + .5) * bloc, retenue)
+    return np.clip(son * (suivi if son.ndim == 1 else suivi[:, None]), -plafond, plafond)
+
+
+def au_volume(son):
+    """Un son prêt à jouer, au volume choisi."""
+    if (pour_cent := volume()) == 100:
+        return son
+    import numpy as np
+    import pygame
+    points = pygame.sndarray.array(son).astype(np.float32) / 32768
+    return pygame.sndarray.make_sound((amplifier(points, pour_cent) * 32767).astype(np.int16).copy(order="C"))
 
 
 async def _henri(texte, fichier):
