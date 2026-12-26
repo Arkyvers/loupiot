@@ -22,6 +22,11 @@ SON MICRO
   Un micro barré dans ses yeux   Il est coupé. Pour le rallumer : les touches, le bouton « Micro coupé » ou son menu
   Change de micro / Choisis mon casque      Une liste, et un essai de chacun. Aussi dans son menu, près de l'heure
 
+SA VOIX
+  Change de voix / J'aime pas ta voix       La liste de ses voix : un clic, et il parle avec. Aussi dans son menu, près de l'heure
+  Parle avec la voix de la fille            Le garçon, la fille, l'homme ou la femme, sans passer par la liste
+  Son ton                        Il suit la conversation : content pour toi, efficace si tu as un souci, doux le soir
+
 SES MOUVEMENTS ET SES BRUITS
   Coupe tes bruits / Remets tes bruits      Aussi dans son menu, près de l'heure. Sa voix coupée les coupe aussi, un appel les rend deux fois plus doux
   Tire une carte ou sa fenêtre   Elle ondule derrière la souris. Lancée, elle glisse et s'arrête au bord de l'écran

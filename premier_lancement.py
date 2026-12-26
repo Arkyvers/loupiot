@@ -227,5 +227,6 @@ class Accueil(cartes.Carte):
 if __name__ == "__main__":
     application = QApplication(sys.argv)
     application.setQuitOnLastWindowClosed(False)
+    cartes.se_presenter(application)
     fenetre = Accueil()
     application.exec()

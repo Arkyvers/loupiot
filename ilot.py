@@ -35,6 +35,7 @@ _carte = False  # une carte est ouverte sous les yeux
 _base, _parole, _accord, _bref = "reveil", None, None, None  # _parole : (texte, début, niveaux de la voix) ; _bref : (humeur, fin, fait-elle du bruit)
 _saluee = False
 _silence = False  # ce qui se passe vient du téléphone : personne n'est peut-être devant le PC
+_ton = "calme"  # l'humeur de la phrase qu'elle dit
 discret = lambda: False  # jarvis_vocal y met la question « ce fil travaille-t-il pour le téléphone ? »
 _dernier = time.monotonic()
 
@@ -66,8 +67,19 @@ def saluer():
 
 
 def parle(texte, niveaux=()):
-    """`niveaux` : force de la voix de 0 à 1, toutes les 50 ms."""
-    _noter(_parole=(texte, time.monotonic(), niveaux) if texte else None)
+    """`niveaux` : force de la voix de 0 à 1, toutes les 50 ms ; la liste peut s'allonger pendant qu'elle parle."""
+    _noter(_parole=(texte, time.monotonic(), niveaux) if texte else None, _ton="calme")
+
+
+def completer(texte):
+    """La suite de sa phrase est connue : ses yeux l'écrivent, et sa voix continue."""
+    if parole := _parole:
+        _noter(_parole=(texte, *parole[1:]))
+
+
+def ton(humeur):
+    """Son visage pendant cette phrase : elle sourit d'une bonne nouvelle, elle plisse les yeux quand elle taquine."""
+    _noter(_ton=humeur)
 
 
 def niveau(t):
@@ -285,6 +297,9 @@ def _sur_noir(couleur, force):
 SANS_CLIGNER = {*SCENES, "dort", "reveil", "content", "amour", "bonjour", "au revoir", "avale", "clin", "baille", "s'étire", "eternue", "chantonne"}  # leurs paupières ont déjà à faire
 HALOS = {"entend": (90, 190, 255), "reprend": (90, 190, 255), "reflechit": (150, 130, 255), "travaille": (255, 180, 80), "parle": (90, 190, 255), "attend": (255, 190, 70), "content": (110, 235, 160),
          "amour": (255, 120, 160), "alerte": (255, 110, 90), "musique": (225, 120, 255), "triste": (90, 120, 200), "bonjour": (150, 215, 255), "avale": (90, 190, 255), "au revoir": (150, 130, 255), "revient": (110, 235, 160)}
+# Pendant qu'elle parle, selon l'humeur de la phrase (humeur.py) : (ce qui change dans son visage, sa lueur)
+TONS = {"sourire": (dict(joie=.5), None), "joie": (dict(joie=.95, joues=1.0, large=1.12), (110, 235, 160)), "taquin": (dict(joie=.45, clin=.45, joues=.5), (255, 190, 70)),
+        "souci": (dict(joie=-.45, large=1.05), None), "tendre": (dict(joie=.55, joues=.8), (255, 143, 176)), "serieux": (dict(joie=0.0), None)}
 LARGEURS = {"entend": 154, "reflechit": 158, "travaille": 140, "musique": 168, "dort": 140, "amour": 146, "content": 146, "alerte": 140, "baille": 126, "muet": 136, "bonjour": 146, "revient": 140}
 CENTREES = {"revient", "entend", "travaille", "baille", "bonjour"}  # rien à montrer à droite des yeux
 
@@ -407,14 +422,14 @@ class Dessin:
         """L'image suivante, ou None si rien n'a bougé : au repos, l'île ne coûte presque rien. `souris` et `bas` : où elle est, à gauche ou à droite, et à quelle hauteur."""
         e, f = self._jouer(humeur, t)
         if humeur == "parle":  # les yeux vivent au rythme de la vraie voix, et l'île enfle avec elle
-            f |= dict(o=.95 + .3 * niveau, y=-3.5 * niveau, joie=.25)
+            f |= dict(o=(.95 + .3 * niveau) * (.75 if _ton == "tendre" else 1), y=-3.5 * niveau, joie=.25) | TONS.get(_ton, ({}, None))[0]
         if t > self.cligne + .11:
             self.cligne = t + (random.uniform(.16, .2) if random.random() < .18 else random.uniform(2, 5.5))  # parfois deux fois de suite
         if self.cligne < t and humeur not in SANS_CLIGNER:
             f |= dict(o=.06, large=f["large"] + .1)
         if texte:
             self.ecrit = texte
-        halo = HALOS.get(humeur)
+        halo = humeur == "parle" and TONS.get(_ton, ({}, None))[1] or HALOS.get(humeur)
         largeur = min(LARGEUR - 30, 118 + self.police.getlength(self.ecrit) / TRAIT) if texte else LARGEURS.get(humeur, 116)
         gonfle = niveau if humeur == "parle" else 0
         self.vers(dt, l=largeur + 7 * gonfle, h=(44 if texte else 42 if humeur in HALOS else 34) + 3 * gonfle, bx=0, by=-62 if humeur is None else 0, texte=1 if texte else 0, voile=voile, halo=(.75 + .25 * math.sin(t * 4)) if halo else 0,
@@ -443,7 +458,7 @@ class Dessin:
         cy = haut + h / 2 + v["y"] * s
         if v["joues"] > .05:
             for cote in (-1, 1):
-                x, y = cx + cote * 23 * s, cy + 5.5 * s
+                x, y = cx + cote * (23 - 5.5 * v["texte"]) * s, cy + (5.5 + 1.5 * v["texte"]) * s  # ses joues se rapprochent quand elle parle, pour ne pas toucher les mots
                 d.ellipse((x - 4 * s, y - 2.3 * s, x + 4 * s, y + 2.3 * s), fill=_sur_noir((255, 120, 140), .7 * v["joues"]))
         for cote in (-1, 1):
             self._oeil(d, v, cx + cote * 12 * s, cy, s, cote)

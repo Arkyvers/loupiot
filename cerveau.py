@@ -28,8 +28,8 @@ LOCAUX = ("qwen3.5:9b", "qwen3.5:4b")  # le premier installé sert
 OLLAMA = "http://127.0.0.1:11434/api/"
 
 _texte, _entier, _oui = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
-AVIS = {"type": "object", "required": ["comprehension", "gravite", "reponse", "actions"], "properties": {
-    "comprehension": _texte, "gravite": _entier, "reponse": _texte, "actions": {"type": "array", "maxItems": 5, "items": {
+AVIS = {"type": "object", "required": ["comprehension", "gravite", "humeur", "reponse", "actions"], "properties": {
+    "comprehension": _texte, "gravite": _entier, "humeur": {"enum": ["calme", "joie", "souci", "taquin", "tendre", "serieux"]}, "reponse": _texte, "actions": {"type": "array", "maxItems": 5, "items": {
         "type": "object", "required": ["type", "texte"], "properties": {"type": {"enum": sorted(jugement.ACTIONS)}, "texte": _texte, "date": _texte, "contact": _texte, "numero": _entier, "qui": _texte,
                                                              "forme": _texte, "recherche": _texte, "secondes": _entier, "elements": {"type": "array", "maxItems": 8}}}}}}
 # Le modèle de ce PC suit mieux des règles courtes, placées à la fin.
@@ -47,7 +47,8 @@ Rappels, plus importants que tout le reste :
 - Une phrase courte continue vos derniers échanges (« et en vert », « et demain ? », « et les miennes ? ») : garde le même sujet et relance la même action avec ce qui change, sans inventer son résultat.
 - Tu peux voir son écran avec l'action regarder : ne dis jamais le contraire.
 - S'il dit montre, guide, compare, explique comment, ou à quoi ressemble : action montrer, avec ses elements remplis.
-- Une action simple et sans risque : lance-la sans demander « veux-tu que ». Ne dis jamais « c'est noté » : le programme l'annonce. Tutoie-le toujours."""
+- Une action simple et sans risque : lance-la sans demander « veux-tu que ». Ne dis jamais « c'est noté » : le programme l'annonce. Tutoie-le toujours.
+- Quand il te parle de lui, sois bref et vrai, comme un ami : ‹exemples›. Garde ce ton, invente tes mots, et ne dis pas son prénom à chaque fois. Jamais « je suis là pour t'aider » : c'est une phrase de machine."""
 # Ces ordres sont reconnus dans le code (ordres.py) : les lui proposer aussi ne fait que l'embrouiller.
 CONSIGNE_EN_LIGNE = re.sub(r"(?m)^- (?:reveil|pc|affichage) .*\n", "", jugement.CONSIGNE)  # avec piloter : d'autres mains que le modèle local s'en chargent
 CONSIGNE_LOCALE = re.sub(r"(?m)^- (?:reveil|pc|piloter|affichage) .*\n", "", jugement.CONSIGNE)
@@ -60,7 +61,7 @@ CONSTAT = re.compile(r"(?:il|elle|on|ca|c'est|c'etait|j'ai|j'en|je (?:suis|me|n'
 TEMPS = re.compile(r"\d|\b(?:week[ -]?end|semaine|mois|jours?|demain|soir|matin|midi|noel|nouvel an|jour de l'an|reveillon|vacances|veille|prochaine?|" + "|".join(dates.JOURS + dates.MOIS) + r")\b")
 PASSE = re.compile(r"\b(?:depuis|il y a) .{0,14}?\b(?:jours?|semaines?|mois|ans?|heures?)\b")
 # Il devine volontiers le temps qu'il fera : seule la vraie météo le sait.
-METEO_INVENTEE = re.compile(r"\bil (?:fera|va faire) (?:beau|bon|froid|chaud|gris|doux|frais|sec|\d)|\bil (?:pleuvra|neigera|va pleuvoir|va neiger)\b|\btemperatures? (?:entre|de|autour)\b")
+METEO_INVENTEE = re.compile(r"\bil (?:fera|va faire) (?:beau|bon|froid|chaud|gris|doux|frais|sec|\d)|\bil (?:pleuvra|neigera|va pleuvoir|va neiger)\b|\btemperatures? (?:entre|de|autour)\b|\bil (?:fera|va faire)(?: \S+){1,4} degres?\b")
 DATEES, SUIVIES = {"demarche", "rendez_vous", "rappel", "reveil"}, {"retenir", "demarche", "rendez_vous", "rappel", "tache"}
 # Le petit modèle ajoute parfois une action sans rapport : un message Discord après une blague. Elle ne passe que si la phrase en parle.
 INDICES = {nature: re.compile(motif) for nature, motif in {
@@ -101,6 +102,14 @@ def modele_local():
     return next((m for m in LOCAUX if m in presents), None)
 
 
+def a_la_volee(texte):
+    """Reçoit la réponse du modèle de ce PC pendant qu'il l'écrit. jarvis_vocal y prépare la voix."""
+
+
+def deja_dit():
+    """La phrase de cette réponse qui s'entend déjà, ou None. jarvis_vocal le sait."""
+
+
 def demander_ollama(service, corps, delai, arret=None):
     """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois. Avec `arret`, il répond mot à mot et s'interrompt dès que `arret()` est vrai."""
     if corps.get("model") == colibri.NOM:
@@ -116,6 +125,7 @@ def demander_ollama(service, corps, delai, arret=None):
                     if arret():
                         raise RuntimeError("abandonné")  # fermer la connexion libère aussitôt le modèle
                     texte += json.loads(ligne).get("message", {}).get("content", "")
+                    a_la_volee(texte)
                 return {"message": {"content": texte}}
         except urllib.error.URLError as e:
             if essai or not isinstance(e.reason, ConnectionRefusedError) or not relancer():
@@ -262,6 +272,16 @@ def _sans_promesse(texte):
     return " ".join(gardees)
 
 
+FAIT = re.compile(r"\bc'est (?:fait|parti|envoye|note|lance|ouvert|allume|eteint|regle|programme|enregistre)\b|\bj'(?:ai|y vais)\b.{0,20}\b(?:lance|ouvert|envoye|appele|note|allume|eteint|mis|regle|programme|ajoute|enregistre|supprime|ferme|baisse|monte|telephone)\w*"
+                  r"|\bje (?:compose|telephone|appelle|vais (?:telephoner|appeler|composer))\b|\bappel en cours\b")
+
+
+def sans_mains(texte):
+    """La réponse d'un cerveau qui ne peut que parler : aucune phrase ne prétend agir."""
+    reste = " ".join(p for p in re.split(r"(?<=[.!?…])\s+", _sans_promesse(texte)) if not FAIT.search(normaliser(p))).strip()
+    return reste or "Là, je peux seulement parler, pas agir. Redemande-le-moi dans un instant."
+
+
 def _verifier_actions(actions, ordre, mains=None):
     """Le petit modèle recopie d'anciennes démarches et se trompe d'année ou de numéro. On ne garde que ce qui vient de la phrase, avec sa date à elle."""
     maintenant = datetime.now()
@@ -317,6 +337,12 @@ def _sans_chiffre(texte, ordre):
     return " ".join(filter(None, gardees))
 
 
+def gardera(phrase, ordre):
+    """Cette phrase sortira-t-elle telle quelle des vérifications ci-dessous, sans rien annoncer de fait ou à faire ? Alors elle peut se dire avant la fin."""
+    dit = normaliser(phrase)
+    return not (parle_d_un_droit(ordre) or _promet(phrase) or FAIT.search(dit) or METEO_INVENTEE.search(dit)) and _sans_promesse(phrase) == phrase
+
+
 def sur_place(texte, ordre="", leger=None, image=None, arret=None):
     """L'avis du modèle local, ou du secours en ligne, qui ne reçoit que `leger`, jamais `image`, l'écran de l'utilisateur. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
     if OUI.fullmatch(normaliser(ordre).strip(" .!")):  # il oublie sinon ce qu'il vient de proposer
@@ -331,8 +357,10 @@ def sur_place(texte, ordre="", leger=None, image=None, arret=None):
         return avis
     avis = demander()
     if not avis["actions"] and _promet(avis["reponse"]):
-        avis = demander(f"\n\n(Tu allais répondre « {avis['reponse']} » sans aucune action : rien ne se serait passé. Mets dans actions celle qui le fait vraiment. "
+        premier, avis = avis, demander(f"\n\n(Tu allais répondre « {avis['reponse']} » sans aucune action : rien ne se serait passé. Mets dans actions celle qui le fait vraiment. "
                         "Si aucune ne convient, réponds autrement, sans rien promettre : un conseil utile, une question, ou l'aveu que tu ne sais pas le faire.)", leger if avis.get("en_ligne") else None)  # pensé sur ce PC, il a pu citer la mémoire : ça ne part pas
+        if deja_dit():  # elle a commencé la première réponse : elle la finit sans sa promesse, et ne prend à la seconde que ses actions
+            avis = {**premier, "actions": avis["actions"]}
     if METEO_INVENTEE.search(normaliser(avis["reponse"])) and not any(a["type"] == "meteo" for a in avis["actions"]):
         jour = dates.lire(normaliser(ordre), datetime.now())
         avis["reponse"], avis["actions"] = "", [{"type": "meteo", "texte": "", "date": jour and jour[0].date().isoformat()}]

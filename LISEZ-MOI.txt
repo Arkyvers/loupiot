@@ -13,6 +13,7 @@ DÉSINSTALLER  Dans les Paramètres de Windows. Tes comptes branchés sont effac
 
 LICENCES    Ce programme est libre, sous licence GNU GPL version 3 (fichier LICENCE.txt). Son code source est dans ce dossier.
             Voix : Siwis (université d'Édimbourg, CC BY 4.0, voir Workspace/Studio/Voix), moteur Piper (GPL 3).
+            Voix vivantes : moteur Pocket TTS (Kyutai, MIT), modèle français de Kyutai (CC BY 4.0), voir Moteur.
             Écoute : Whisper « small » (OpenAI et SYSTRAN, MIT). Interface : PyQt6 (GPL 3).
             Météo : Open-Meteo.com (CC BY 4.0), lieux GeoNames.
             Les licences des autres composants sont dans Python/Lib/site-packages, dossiers « .dist-info ».

@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="Le logo de Loupiot : un petit loup noir aux yeux blancs, entouré de bleu" width="170"></p>
+
 # Loupiot
 
 **Un assistant vocal français pour Windows. Gratuit, sans compte, il réfléchit sur ton PC.**
@@ -8,7 +10,7 @@ Il vit dans deux petits yeux en haut de ton écran. Tu lui parles normalement, i
 
 ## Installer
 
-1. Télécharge **[Loupiot-Installation.exe](../../releases/latest/download/Loupiot-Installation.exe)** (environ 760 Mo).
+1. Télécharge **[Loupiot-Installation.exe](../../releases/latest/download/Loupiot-Installation.exe)** (environ 1 Go).
 2. Ouvre-le. Le fichier n'est pas signé par un éditeur payant : si Windows affiche un avertissement, vérifie qu'il vient bien de cette page, puis clique sur « Informations complémentaires » et « Exécuter quand même ».
 3. Au premier lancement, donne ton prénom et choisis son nom. Il télécharge son cerveau (jusqu'à 8,7 Go), puis il démarre.
 
@@ -20,6 +22,23 @@ Il vit dans deux petits yeux en haut de ton écran. Tu lui parles normalement, i
 | 8 Go de mémoire | 16 Go de mémoire |
 | Un micro, ou le clavier | Une carte NVIDIA de 8 Go. Sans elle, il est lent et comprend moins bien |
 | 15 Go libres, et Internet pour l'installation | |
+
+## Ses quatre voix
+
+<img src="images/voix.png" alt="Le choix de sa voix : le garçon, la fille, l'homme, la femme, ou l'ancienne voix" width="400">
+
+Dis **« change de voix »** et choisis. Chaque voix est un personnage, avec ses mots à lui :
+
+| | Son caractère | Si tu lui dis « t'es le meilleur ! » |
+|---|---|---|
+| **Le garçon** | malin et tendre | « Je sais. Enfin, je suis surtout bien allumé. » |
+| **La fille** | vive et futée | « Oui, j'avais remarqué. » |
+| **L'homme** | posé et chaleureux | « Merci. Je le ferai encadrer. » |
+| **La femme** | douce et lumineuse | « Merci. On forme une belle équipe. » |
+
+- **Son ton suit la conversation.** Content pour toi quand tu as une bonne nouvelle, efficace quand tu as un souci, doux le soir, sérieux quand c'est grave. Ses yeux et une petite musique changent avec sa voix.
+- **Tout se fabrique sur ton PC**, sans carte graphique et sans Internet.
+- **Ces voix sont inventées** : elles n'imitent personne. Et Loupiot ne sait pas copier la voix de quelqu'un.
 
 ## Ce qu'il sait faire
 
@@ -64,9 +83,11 @@ Ses yeux et ses fenêtres font de petits bruits en bougeant : « coupe tes bruit
 
 Pendant un jeu ou un film en plein écran, il file par le haut de l'écran, et revient quand c'est fini.
 
-## Le fermer
+## Le fermer, le rouvrir
 
 Dis « au revoir » ou « ferme-toi ». Ou clique droit sur ses yeux, près de l'heure (souvent cachés sous la petite flèche), puis « Fermer ».
+
+Pour le rouvrir, clique sur son logo : sur le Bureau, ou en tapant « Loupiot » dans le menu Démarrer.
 
 ## Brancher tes comptes et ta maison
 
@@ -106,7 +127,7 @@ Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Com
 
 - **Il peut se tromper**, surtout sur le droit, la santé et l'argent. Vérifie toujours.
 - **Ce n'est pas un service d'urgence.** En danger : 15, 18 ou 112.
-- C'est une première version, essayée sur peu de PC. Un problème ? [Raconte-le ici](../../issues), sans information personnelle.
+- C'est une première version, essayée sur peu de PC. Un problème ? Dis « signaler un problème » : il prépare le texte, sans rien de personnel, et c'est toi qui l'envoies. Ou [raconte-le ici](../../issues).
 
 ## Mises à jour
 
@@ -122,7 +143,8 @@ Logiciel libre, sous licence [GNU GPL version 3](LICENSE). Tu peux le lire, le m
 
 - Réflexion : [Qwen 3.5](https://ollama.com/library/qwen3.5) avec [Ollama](https://ollama.com)
 - Écoute : [Whisper](https://github.com/openai/whisper) avec [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
-- Voix : [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL 3) et la voix [Siwis](https://datashare.is.ed.ac.uk/handle/10283/2353) (CC BY 4.0)
+- Voix : [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de [Kyutai](https://kyutai.org) (code MIT, modèle français CC BY 4.0). Nos quatre voix ont été inventées avec [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (Apache 2.0)
+- Ancienne voix : [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL 3) et la voix [Siwis](https://datashare.is.ed.ac.uk/handle/10283/2353) (CC BY 4.0)
 - Interface : PyQt6 (GPL 3)
 - Téléphone : [Tailscale](https://tailscale.com), à installer à part
 - Samsung, Philips Hue et WiZ : d'après [samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api), [aiohue](https://github.com/home-assistant-libs/aiohue) et [pywizlight](https://github.com/sbidy/pywizlight)

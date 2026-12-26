@@ -4,7 +4,6 @@ import hashlib
 import html
 import io
 import json
-import math
 import os
 import re
 import socket
@@ -28,6 +27,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 import cerveau
 import coffre
+import logo
 import machine
 import memoire
 import profil
@@ -173,14 +173,11 @@ def carre(lien=None):
 
 @lru_cache(maxsize=4)
 def icone(cote):
-    """Ses yeux, sur noir : iOS arrondit les coins lui-même."""
-    grand = cote * 4
-    image = Image.new("RGB", (grand, grand), "black")
-    d, w, h = ImageDraw.Draw(image), grand * .088, grand * .135
-    for cx in (grand * .355, grand * .645):
-        d.polygon([(cx + w * math.copysign(abs(math.cos(a)) ** .8, math.cos(a)), grand * .5 + h * math.copysign(abs(math.sin(a)) ** .8, math.sin(a))) for a in (k * math.tau / 120 for k in range(120))], fill="white")
+    """Son logo, sur noir : iOS arrondit les coins lui-même."""
+    image, dessin = Image.new("RGB", (cote, cote), "black"), logo.dessiner(round(cote * .82))
+    image.paste(dessin, ((cote - dessin.width) // 2,) * 2, dessin)
     tampon = io.BytesIO()
-    image.resize((cote, cote), Image.LANCZOS).save(tampon, "PNG")
+    image.save(tampon, "PNG")
     return tampon.getvalue()
 
 
@@ -224,18 +221,19 @@ def cliquer(x, y):
 
 
 def parole(numero):
-    """Sa voix pour une de ses réponses déjà notées, et rien d'autre."""
+    """Sa voix pour une de ses réponses déjà notées, et rien d'autre. Avec elle, ses humeurs : (seconde, humeur) à chaque changement."""
     global _lecture
     ligne = memoire.executer("SELECT texte FROM echanges WHERE id=? AND qui LIKE 'JARVIS%'", numero)
     texte = re.sub(r"https?://\S+", "", profil.personnaliser(ligne[0][0])).strip()[:1500] if ligne else ""
     if not texte:
-        return None, None
+        return None, None, None
+    tons = []
     with _parole:
-        fichier = Path(voix.generer(texte, memoire.reglage("prive") == "oui", "telephone"))
+        fichier = Path(voix.generer(texte, memoire.reglage("prive") == "oui", "telephone", tons))
         son, mp3 = fichier.read_bytes(), fichier.suffix == ".mp3"
     par_seconde, maintenant = 0 if mp3 else int.from_bytes(son[28:32], "little"), time.monotonic()  # l'en-tête d'un WAV dit combien d'octets font une seconde
     _lecture = _lecture[0] if maintenant < _lecture[1] else maintenant, maintenant + (len(son) / par_seconde if par_seconde else len(texte) / 12) + 2  # deux secondes pour arriver et commencer
-    return son, "audio/mpeg" if mp3 else "audio/wav"
+    return son, "audio/mpeg" if mp3 else "audio/wav", tons
 
 
 class Refus(Exception):
@@ -277,8 +275,10 @@ class Porte(BaseHTTPRequestHandler):
         # Un autre site ouvert sur le téléphone ne peut pas ajouter cet en-tête : il ne peut donc rien commander.
         return chez_moi and not autre_site and (self.command != "POST" or self.headers.get("X-Jarvis") == "1")
 
-    def entetes(self, code, genre, taille=None, garder=False):
+    def entetes(self, code, genre, taille=None, garder=False, plus=None):
         self.send_response(code)
+        for nom, valeur in (plus or {}).items():
+            self.send_header(nom, valeur)
         for nom, valeur in (("Content-Type", genre), ("Cache-Control", "private, max-age=2592000" if garder else "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"), ("Content-Security-Policy", REGLES)):
             self.send_header(nom, valeur)
         if taille is None:
@@ -288,9 +288,9 @@ class Porte(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(taille))
         self.end_headers()
 
-    def rendre(self, corps=b"{}", genre="application/json", code=200, garder=False):
+    def rendre(self, corps=b"{}", genre="application/json", code=200, garder=False, plus=None):
         """`garder` : seulement l'application elle-même, qui ne contient rien de personnel. Ni messages, ni écran, ni voix."""
-        self.entetes(code, genre, len(corps), garder)
+        self.entetes(code, genre, len(corps), garder, plus)
         self.wfile.write(corps)
 
     def servir(self, routes):
@@ -342,7 +342,7 @@ class Porte(BaseHTTPRequestHandler):
     def manifeste(self, _):
         nom = profil.assistant()
         self.rendre(json.dumps({"name": nom, "short_name": nom, "lang": "fr", "display": "standalone", "orientation": "any", "start_url": "/", "background_color": "#0a0a0c", "theme_color": "#0a0a0c",
-                                "icons": [{"src": f"/icone-{c}.png", "sizes": f"{c}x{c}", "type": "image/png"} for c in (180, 512)]}).encode(), "application/manifest+json", garder=True)
+                                "icons": [{"src": f"/icone-{c}.png?v={version()}", "sizes": f"{c}x{c}", "type": "image/png"} for c in (180, 512)]}).encode(), "application/manifest+json", garder=True)
 
     def dessin(self, _):
         self.rendre(icone(512 if "512" in self.path else 180), "image/png", garder=True)
@@ -397,10 +397,10 @@ class Porte(BaseHTTPRequestHandler):
         self.rendre(ecran(_entier(demande, "n", 1), _entier(demande, "l", 1200)), "image/jpeg")
 
     def parole(self, demande):
-        son, genre = parole(_entier(demande, "id"))
+        son, genre, tons = parole(_entier(demande, "id"))
         if not son:
             raise Refus(404)
-        self.rendre(son, genre)
+        self.rendre(son, genre, plus={"X-Tons": json.dumps(tons)})
 
     def image(self, demande):
         """Une image de la carte montrée en ce moment : son chemin vient de la carte, jamais du téléphone."""

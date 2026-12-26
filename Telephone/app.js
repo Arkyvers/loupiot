@@ -29,12 +29,21 @@ const VISAGES = {
   oeillade: t => ({x: t % 3 < 1.5 ? 9 : -9, o: 1.1}),
   ecrit: t => ({o: .98, y: 7 + .6 * S(t * 3), large: 1.04}),
 };
+/* Son visage pendant qu'elle parle, selon l'humeur de sa phrase : les mêmes traits et la même lueur que sur le PC (TONS, dans ilot.py). */
+const TONS = {
+  "sourire": [{"joie": 0.5}, null],
+  "joie": [{"joie": 0.95, "joues": 1, "large": 1.12}, [110, 235, 160]],
+  "taquin": [{"joie": 0.45, "clin": 0.45, "joues": 0.5}, [255, 190, 70]],
+  "souci": [{"joie": -0.45, "large": 1.05}, null],
+  "tendre": [{"joie": 0.55, "joues": 0.8}, [255, 143, 176]],
+  "serieux": [{"joie": 0}, null]
+};
 const CAMERA = 63, OUVRENT = new Set(["content", "amour", "alerte", "tourni"]);  // la moitié de la vraie Dynamic Island, en points
 const DECORES = new Set(["reflechit", "parle", "ecoute", "dort", "content", "amour", "muet", "alerte"]), VIVANTS = new Set(["reflechit", "ecoute", "travaille", "attend", "content", "amour", "alerte", "tourni", "fatigue", "dort", "parle", "ecrit", "oeillade"]);
 
 const ilot = {
   toile: $("ilot"), v: {a: 60, b: 60, bas: 30, y0: 0, e: 1.2, ox: 0, cy: 14, r: 18, serre: 0, o: .1, x: 0, y: 0, joie: 0, saut: 0, clin: 0, large: 1, joues: 0, coeur: 0, carte: 0, halo: 0, rouge: 90, vert: 190, bleu: 255, deco: 0},
-  d: {}, humeur: "reveil", bref: null, regard: {x: 0, y: 0, fin: 0}, niveau: 0, cligne: 0, manie: 0, dernier: "", avant: 0, grand: false,
+  d: {}, humeur: "reveil", bref: null, regard: {x: 0, y: 0, fin: 0}, niveau: 0, ton: "calme", cligne: 0, manie: 0, dernier: "", avant: 0, grand: false,
 
   mesurer() {
     const sonde = document.createElement("div"); sonde.style.paddingTop = "var(--haut)"; corps.append(sonde);
@@ -83,16 +92,16 @@ const ilot = {
       if (t > this.manie) { this.manie = t + hasard(9, 22); this.reagir(["clin", "oeillade", "baille", "content"][Math.floor(Math.random() * 4)], 1.5, false); }
     }
     const f = {o: 1, joie: 0, x: null, y: 0, saut: 0, clin: 0, large: 1, joues: 0, coeur: 0, ...(VISAGES[humeur] || (() => ({})))(t)};
-    if (humeur === "parle") { const n = this.niveau || Math.max(0, .5 + .4 * S(t * 9)); Object.assign(f, {o: .95 + .3 * n, saut: -3.5 * n, joie: .25}); this.n = n; }
+    if (humeur === "parle") { const n = this.niveau || Math.max(0, .5 + .4 * S(t * 9)); Object.assign(f, {o: (.95 + .3 * n) * (this.ton === "tendre" ? .75 : 1), saut: -3.5 * n, joie: .25}, TONS[this.ton]?.[0]); this.n = n; }
     if (humeur === "ecoute") { this.n = this.niveau; Object.assign(f, {o: 1.12 + .3 * this.n, large: 1.06 + .1 * this.n, y: 1}); }  // plus tu parles fort, plus elle ouvre les yeux
     if (t > this.cligne + .11) this.cligne = t + (Math.random() < .18 ? hasard(.16, .2) : hasard(2, 5.5));  // parfois deux fois de suite
     if (this.cligne < t && !["dort", "reveil", "content", "amour"].includes(humeur)) f.o = .06;
-    const vise = t < this.regard.fin ? this.regard : {x: .28 * S(t * .43) * (S(t * .19) > .2), y: 0}, halo = HALOS[humeur], cible = this.bref?.[2] && this.fete || this.but;
+    const vise = t < this.regard.fin ? this.regard : {x: .28 * S(t * .43) * (S(t * .19) > .2), y: 0}, halo = humeur === "parle" && TONS[this.ton]?.[1] || HALOS[humeur], cible = this.bref?.[2] && this.fete || this.but;
     const souffle = (humeur === "calme" || humeur === "dort") && !cible.serre ? 1.4 * S(t * 1.5) : 0, deco = DECORES.has(humeur), dessus = this.type === "ilot" && corps.classList.contains("carte-ouverte");  // la carte est alors l'île elle-même
     this.vers(dt, {...cible, b: cible.b + 20 * (deco && cible.serre), bas: cible.bas + souffle, o: f.o, joie: f.joie, saut: f.saut, clin: f.clin, large: f.large, joues: f.joues, coeur: f.coeur, deco: deco ? 1 : 0, carte: dessus ? 1 : 0,
       x: f.x === null ? 6 * vise.x : f.x, y: f.y + (f.x === null ? 4 * vise.y : 0), halo: halo && !dessus ? .75 + .25 * S(t * 4) : 0, ...(halo ? {rouge: halo[0], vert: halo[1], bleu: halo[2]} : {})});
-    if (this.teinte !== humeur) {
-      this.teinte = humeur; racine.style.setProperty("--force", halo ? 1 : 0);
+    if (this.teinte !== String(halo)) {
+      this.teinte = String(halo); racine.style.setProperty("--force", halo ? 1 : 0);
       if (halo) racine.style.setProperty("--teinte", `rgb(${halo})`);
     }
     const anime = VIVANTS.has(humeur) ? t : 0, etat = humeur + anime + Object.entries(this.v).map(([cle, n]) => n.toFixed(cle === "bas" ? 1 : 2)).join();
@@ -274,14 +283,15 @@ async function dire(id) {
     joue = {}; const r = await fetch("/parole?id=" + aDire.shift(), {signal: AbortSignal.timeout?.(20000)}).catch(() => null);
     if (!r?.ok || !son || !voix && !vocal || prise) continue;
     try {
-      const piste = await son.decodeAudioData(await r.arrayBuffer()); if (son.state !== "running") await Promise.race([son.resume(), pause(800)]);  // le micro ou un appel l'a interrompu
+      const piste = await son.decodeAudioData(await r.arrayBuffer()), tons = JSON.parse(r.headers.get("x-tons") || "[]"); if (son.state !== "running") await Promise.race([son.resume(), pause(800)]);  // le micro ou un appel l'a interrompu
       if (son.state !== "running") continue;  // iOS attend un geste du doigt : la bulle suffit
       const lecteur = son.createBufferSource(), oreille = son.createAnalyser(), ondes = new Uint8Array(oreille.fftSize = 512);
       lecteur.buffer = piste; lecteur.connect(oreille).connect(son.destination); joue = lecteur; vivre();
-      const suivre = setInterval(() => { oreille.getByteTimeDomainData(ondes); ilot.niveau = borner(Math.sqrt(ondes.reduce((s, x) => s + (x - 128) ** 2, 0) / ondes.length) / 26, .02, 1); }, 40);
-      await Promise.race([new Promise(fin => { lecteur.onended = fin; lecteur.start(); }), pause(piste.duration * 1000 + 1500)]); clearInterval(suivre);  // coupée en route, elle ne bloque pas la suivante
+      let depart = 0;
+      const suivre = setInterval(() => { ilot.ton = tons.filter(([quand]) => son.currentTime - depart >= quand).pop()?.[1] || "calme"; oreille.getByteTimeDomainData(ondes); ilot.niveau = borner(Math.sqrt(ondes.reduce((s, x) => s + (x - 128) ** 2, 0) / ondes.length) / 26, .02, 1); }, 40);
+      await Promise.race([new Promise(fin => { lecteur.onended = fin; depart = son.currentTime; lecteur.start(); }), pause(piste.duration * 1000 + 1500)]); clearInterval(suivre);  // coupée en route, elle ne bloque pas la suivante
     } catch { /* un son illisible : la bulle suffit */ }
-    ilot.niveau = 0;
+    ilot.niveau = 0; ilot.ton = "calme";
   }
   joue = null; vivre();
 }

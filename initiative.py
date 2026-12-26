@@ -169,7 +169,7 @@ def a_dire(maintenant, present, occupe):
             memoire.terminer(numero, maintenant)
             heure = memoire.quand(echeance, maintenant).removeprefix("aujourd'hui ")
             rate = maintenant - datetime.fromisoformat(echeance) > timedelta(minutes=20)
-            paroles.append(("rappel", f"Ton réveil prévu {heure} n'a pas sonné : le PC dormait ou j'étais éteint.") if rate else ("réveil", heure))
+            paroles.append(("rappel", f"Ton réveil prévu {heure} n'a pas sonné : le PC dormait ou j'étais éteint‹e›.") if rate else ("réveil", heure))
         elif echeance <= instant:
             retard = maintenant - datetime.fromisoformat(echeance) > timedelta(minutes=5)
             nouveau = _une_fois(f"annonce:{numero}", "oui")

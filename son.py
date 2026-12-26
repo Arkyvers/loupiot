@@ -120,7 +120,7 @@ def sorties():
     try:
         from pygame._sdl2 import audio
         return list(audio.get_audio_device_names(False))
-    except (ImportError, pygame.error):
+    except (ImportError, RuntimeError):  # sans aucune sortie, cette partie de pygame lève une autre erreur que pygame.error
         return []
 
 

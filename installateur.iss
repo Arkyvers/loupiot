@@ -23,6 +23,9 @@ LZMANumBlockThreads=4
 LZMAUseSeparateProcess=yes
 WizardStyle=modern
 UninstallDisplayName={#Nom}
+UninstallDisplayIcon={app}\logo.ico
+SetupIconFile=Vierge\logo.ico
+WizardSmallImageFile=Page\images\logo.png
 
 [Languages]
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
@@ -35,15 +38,17 @@ Name: "demarrage"; Description: "Démarrer avec Windows"; Flags: unchecked
 Source: "Vierge\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"
-Name: "{autodesktop}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"; Tasks: bureau
-Name: "{userstartup}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"; Tasks: demarrage
+Name: "{autoprograms}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "Loupiot"
+Name: "{autodesktop}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "Loupiot"; Tasks: bureau
+Name: "{userstartup}\{#Nom}"; Filename: "{app}\Python\pythonw.exe"; Parameters: "-s -E ""{app}\lanceur.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\logo.ico"; AppUserModelID: "Loupiot"; Tasks: demarrage
 
 [UninstallDelete]
 ; La mémoire (Workspace\organisation.sqlite3) reste sauf si l'utilisateur accepte de l'effacer : voir [Code].
 Type: filesandordirs; Name: "{app}\Python"
 Type: filesandordirs; Name: "{app}\Workspace\Studio"
 Type: filesandordirs; Name: "{app}\MiseAJour"
+Type: filesandordirs; Name: "{app}\Moteur"
+Type: filesandordirs; Name: "{app}\Moteur.neuf"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: filesandordirs; Name: "{app}\Workspace\__pycache__"
 Type: filesandordirs; Name: "{app}\Workspace\GamingGuard\__pycache__"

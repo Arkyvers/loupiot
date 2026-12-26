@@ -1,4 +1,6 @@
 __pycache__/
+Moteur/
+Moteur.neuf/
 *.sqlite3
 *.log
 *.wav

@@ -12,7 +12,7 @@ import traceback
 import unicodedata
 
 from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PyQt6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget
 
 try:  # module facultatif : sans lui, la vidéo s'ouvre dans le navigateur ou sur la télé
@@ -23,6 +23,7 @@ except ImportError:
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # sinon numpy réserve ici 30 Mo par cœur du processeur, pour des calculs qu'on ne fait pas
 import bruits
+import logo
 
 MARGE, HAUT, TETE = 28, 7, 46
 LARGEURS = {"video": 520, "images": 520, "etapes": 460, "comparatif": 500, "minuteur": 330, "texte": 460, "secret": 440, "comptes": 460, "fenetre": 480, "reveil": 380, "fiche": 540, "jauges": 420, "guide": 560, "liens": 520, "telephone": 520}
@@ -796,7 +797,7 @@ class Carte(QWidget):
                 QApplication.clipboard().setText(self.c["texte"])
                 b.setText("Copié")
             b = bouton("Copier", copier, "clair")
-            self._rang(pile, b)
+            self._rang(pile, b, *([bouton("Ouvrir la page", lambda: self._ouvrir_page(self.c["lien"]))] if self.c.get("lien") else []))
 
     def _fiche(self, pile):
         """Des phrases officielles, mot pour mot, avec le cas qu'elles concernent."""
@@ -1126,7 +1127,6 @@ class Fenetre(Carte):
         super().__init__({"forme": "fenetre"}, lambda *_, **__: bureau.fenetre_fermee())
         self.detachee, self.yeux, self.prete = True, 1.0, True
         self.setWindowTitle(bureau.nom)
-        self.setWindowIcon(bureau.icone.icon())
         ecran = QApplication.primaryScreen().availableGeometry()
         self.move(self.x(), ecran.y() + 60)  # juste sous les yeux
         self.oeil.start()
@@ -1415,6 +1415,8 @@ class Icone(QSystemTrayIcon):
         self.micro = self.menu.addAction("Couper le micro", lambda: dire(geste="micro"))
         self.menu.addAction("Mes comptes", lambda: dire(geste="comptes"))
         self.menu.addAction("Mon micro et mon casque", lambda: dire(geste="son"))
+        self.menu.addAction("Sa voix", lambda: dire(geste="timbre"))
+        self.menu.addAction("Signaler un problème", lambda: dire(geste="probleme"))
         self.bruits = self.menu.addAction("Couper ses bruits", lambda: dire(geste="bruits"))
         self.demarrage = self.menu.addAction("Démarrer avec Windows", lambda: dire(geste="demarrage"))
         self.quitter = self.menu.addAction("Fermer", lambda: dire(geste="quitter"))
@@ -1555,11 +1557,22 @@ class Bureau(QObject):
             dire(geste="fermee", avalee=not garder, muette=bruits.silencieuse())  # détachée, elle s'en va ; fermée, elle rentre dans les yeux
 
 
+def se_presenter(application):
+    """Dans la barre des tâches, ses fenêtres portent son logo, et non celui de Python. Dessiné en mémoire : au premier démarrage, le fichier d'icône n'existe pas encore."""
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(logo.IDENTITE)
+    icone = QIcon()
+    for cote in (16, 20, 24, 32, 40, 48):
+        points = logo.dessiner(cote).tobytes()
+        icone.addPixmap(QPixmap.fromImage(QImage(points, cote, cote, QImage.Format.Format_RGBA8888)))
+    application.setWindowIcon(icone)
+
+
 if __name__ == "__main__":
     sys.stdin.reconfigure(encoding="utf-8")
     sys.excepthook = lambda *erreur: traceback.print_exception(*erreur)  # sans cela, Qt ferme tout à la première erreur
     application = QApplication(sys.argv)
     application.setQuitOnLastWindowClosed(False)
+    se_presenter(application)
     bureau = Bureau()
     bureau.fini.connect(application.quit)
 

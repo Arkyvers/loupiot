@@ -1,10 +1,10 @@
-import os, re, glob, time, json, queue, threading, subprocess, unicodedata, importlib.util, urllib.request
+import os, re, glob, time, json, platform, queue, threading, subprocess, unicodedata, importlib.util, urllib.request
 from datetime import datetime, timedelta
 import mss, numpy as np
 from rapidocr_onnxruntime import RapidOCR
 import pygame, pyautogui, pyperclip, pygetwindow as gw, speech_recognition as sr
 import ctypes, ctypes.wintypes, psutil, sys, win32api, win32event, win32gui, win32process, winerror
-import agenda, bruits, cerveau, coffre, contenus, controle, ilot, initiative, jugement, led, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, reflexes, secours, sauvegarde, son as son_windows, tele, telephone, tournures, veille, voix, vue
+import agenda, bruits, cerveau, coffre, contenus, controle, humeur, ilot, initiative, jugement, led, logo, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, reflexes, secours, sauvegarde, son as son_windows, tele, telephone, timbre, tournures, veille, voix, vue
 from accord import Accord, est_oui, executer_code
 from affichage import Affichage
 from Workspace.assistant_local import normaliser
@@ -69,7 +69,7 @@ claude = cerveau.Cerveau()  # ne sert que si l'utilisateur l'a choisi
 ECOUTE = "En écoute (Mot-clé : Jarvis)..."  # le nom est remplacé à l'affichage
 micro_pret, oreille_prete = True, False  # oreille_prete vaut None quand elle est en panne
 ecoute = None  # l'oreille elle-même, une fois prête
-CONSIGNE_LOCALE = "/no_think Tu es JARVIS, l'assistant personnel intelligent d'Untel sur Windows. Reponds toujours en francais, de maniere naturelle, polie et concise (1 a 2 phrases maximum, sans aucun emoji)."
+CONSIGNE_LOCALE = "/no_think Tu es JARVIS, l'assistant personnel intelligent d'Untel sur Windows. Reponds toujours en francais, en le tutoyant, de maniere naturelle, douce et concise (1 a 2 phrases maximum, sans aucun emoji). ‹personnage› Ici tu ne peux que parler : tu ne peux rien ouvrir, lancer, noter, envoyer, appeler ni regler. Si on te le demande, dis simplement que tu n'y arrives pas pour l'instant, et ne dis jamais que c'est fait."
 
 MOTS_CRITIQUES = [
     "code", "coder", "script", "python", "fichier", "skills", "supprime",
@@ -105,8 +105,11 @@ def interrompre():
     """Coupe la parole en cours et annule celles qui attendent."""
     global dernier_stop
     dernier_stop = time.monotonic()
-    if pygame.mixer.music.get_busy():
-        pygame.mixer.music.stop()
+    if pygame.mixer.get_init():
+        taire(pygame.mixer.Channel(0))
+
+def taire(canal):
+    canal.stop(), canal.stop()  # le premier arrêt lance le morceau d'avance, le second l'arrête aussi
 
 def niveaux_voix(fichier):
     """La force de la voix toutes les 50 ms, pour que les yeux vivent avec elle."""
@@ -125,42 +128,154 @@ def distant():
 
 ilot.discret = distant  # ses yeux non plus n'y font pas de bruit
 
-def parler(texte):
-    global parole, fin_parole
-    demande = time.monotonic()
+def jouer(a_dire, coupee, ton=None, suite=None):
+    """Joue sa voix une idée après l'autre : la première s'entend déjà pendant que la suivante se prépare.
+    `suite` : a_dire n'est que sa première phrase, dite sur ce `ton` ; le reste y sera déposé quand le cerveau l'aura écrit."""
+    pygame.mixer.set_reserved(1)  # les bruits de ses yeux n'y touchent pas
+    canal, prets = pygame.mixer.Channel(0), queue.Queue()
+    canal.fadeout(120)  # les dernières notes de sa phrase d'avant sonnent peut-être encore
+    ecrit = a_dire
+
+    def attendre():
+        global parole
+        nonlocal ecrit
+        while not coupee() and (not fin or time.monotonic() < fin + 1):  # une action ou un accord la retient : elle rend la parole, `parler` dira le reste
+            try:
+                entier, idees = suite.get(timeout=.05)
+            except queue.Empty:
+                continue
+            if idees:
+                parole = ecrit = entier
+                ilot.completer(entier)
+            return idees
+        return []
+
+    morceau, forces, tons, en_pause, debut, fin = False, [], [], False, 0.0, 0.0  # morceau : False quand la suite se prépare, None quand tout est donné
+
+    def preparer():
+        try:
+            for morceau in voix.en_morceaux([(a_dire, ton)] if suite else humeur.placer(a_dire), memoire.reglage("prive") == "oui", suite and attendre):
+                prets.put(morceau)
+                if coupee():
+                    break
+            prets.put(None)
+        except Exception as e:
+            prets.put(e)
+    threading.Thread(target=preparer, daemon=True).start()
+    while morceau is not None or time.monotonic() < fin:
+        maintenant = time.monotonic()
+        if isinstance(morceau, Exception):
+            raise morceau
+        if coupee():
+            if fin:
+                taire(canal)
+                log_ui("Système", "[JARVIS interrompu]")
+            return
+        if fin and on_me_parle() != en_pause:  # il parle : elle se tait tout de suite, et reprend si ce n'était pas pour elle
+            en_pause = not en_pause
+            canal.pause() if en_pause else canal.unpause()
+        if morceau and not en_pause and (canal.get_queue() is None if fin else not on_me_parle()):  # elle ne lui coupe pas la parole ; puis le canal garde un seul morceau d'avance
+            source, secondes, niveaux, ton = morceau
+            niveaux, son = niveaux_voix(source) if niveaux is None else niveaux, pygame.mixer.Sound(source)
+            depart = max(fin, maintenant)
+            debut = debut or depart
+            forces += [0.0] * (int((depart - debut) / .05) - len(forces))  # la suite s'est fait attendre
+            forces.extend(niveaux)
+            tons.append((depart, ton))
+            canal.queue(son)
+            if not fin:
+                ilot.parle(ecrit, forces)
+            fin, morceau = depart + (secondes or float(son.get_length())), False
+        if tons and time.monotonic() >= tons[0][0]:
+            ilot.ton(tons.pop(0)[1])  # son visage change avec sa voix, pas avant
+        if morceau is False:
+            try:
+                morceau = prets.get(timeout=0.05)
+            except queue.Empty:
+                pass
+        else:
+            time.sleep(0.05)
+        if en_pause:
+            retard = time.monotonic() - maintenant
+            fin, tons = fin + retard, [(quand + retard, ton) for quand, ton in tons]
+    # ses dernières notes peuvent encore sonner : elle, elle écoute déjà
+
+def a_lire(texte):
+    """Ce qui s'écrit dans ses yeux, et ce qui se dit : une adresse se lit, elle ne s'écoute pas."""
     texte = profil.personnaliser(texte)
     lisible = "".join(c if unicodedata.category(c)[0] in "LNPZ" or c in "€$+=<>°" else " " for c in unicodedata.normalize("NFC", texte))
     lisible = " ".join(lisible.split())
+    return lisible, re.sub(r"https?://\S+", "", lisible).strip()
+
+REPONSE_EN_COURS = re.compile(r'"reponse"\s*:\s*"((?:[^"\\]|\\.)*)("?)')
+avance = None  # la première phrase d'une réponse, déjà en train de se dire : (phrase, file où déposer la suite, fil qui parle, quand elle a commencé)
+
+def commencer(phrase, ton):
+    """Dit sa première phrase sans attendre la fin de la réponse. `parler` y déposera la suite."""
+    global avance
+    suite, maintenant = queue.Queue(), time.monotonic()
+    fil = threading.Thread(target=dire, args=(phrase, maintenant, ton, suite), daemon=True)
+    avance = phrase, suite, fil, maintenant
+    fil.start()
+
+def lacher():
+    """La phrase commencée n'attend plus de suite : la réponse est finie, ou abandonnée."""
+    if commencee := ici.__dict__.pop("avance", None):
+        commencee[1].put(("", []))
+        commencee[2].join()  # comme toute réponse : la demande n'est finie que quand elle s'est tue
+
+def preparer_voix(ordre):
+    """Pendant qu'il finit d'écrire, sa première idée se fabrique déjà. Si elle n'annonce aucune action et que rien ne peut plus la changer, elle se dit aussitôt ; sinon, elle attend que tout soit vérifié."""
+    faite, depuis = False, pris_a
+    def suivre(brut):
+        nonlocal faite
+        if faite or distant() or dernier_repris > depuis or not (m := REPONSE_EN_COURS.search(brut)):
+            return
+        try:
+            texte, finie = json.loads(f'"{m[1]}"'), bool(m[2])
+            avis = {cle: json.loads(v[1]) for cle in ("humeur", "gravite") if (v := re.search(rf'"{cle}"\s*:\s*("\w*"|\d+)', brut))}
+        except ValueError:
+            return  # un accent encore à moitié écrit
+        ton = humeur.sentir(ordre, avis, essai=True)
+        phrases = humeur.placer(a_lire(profil.accorder(texte))[1], ton)
+        idees = timbre.regrouper(phrases if finie else phrases[:-1])
+        if idees and (finie or len(idees) > 1 or len(idees[0][0]) >= 25):
+            faite = True
+            if not finie and cerveau.gardera(idees[0][0], ordre):
+                commencer(*idees[0])
+            else:
+                timbre.avancer(*idees[0])
+    return suivre
+
+def parler(texte):
+    demande = time.monotonic()
+    lisible, a_dire = a_lire(texte)
     log_ui("JARVIS", lisible)
-    a_dire = re.sub(r"https?://\S+", "", lisible).strip()  # une adresse se lit, elle ne s'écoute pas
-    if not a_dire or not parler_actif or distant():
-        return
+    commencee = getattr(ici, "avance", None)
+    if commencee and a_dire:
+        phrase, suite, fil, commence = commencee
+        gardee = f"{a_dire} ".startswith(f"{phrase} ")
+        autres = timbre.regrouper(humeur.placer(a_dire))[1:] if gardee else []
+        if gardee and " ".join([phrase, *(idee for idee, _ in autres)]) != a_dire:  # son humeur a changé entre-temps : la suite se découpe autrement
+            autres = timbre.regrouper(humeur.placer(a_dire[len(phrase):].strip())) if a_dire != phrase else []
+        en_route = fil.is_alive()
+        suite.put((a_dire, autres) if gardee else ("", []))  # une question ou une autre réponse : elle finit sa phrase, puis la dit
+        fil.join()
+        if gardee:
+            ici.avance, demande = None, commence  # s'il l'a fait taire depuis, le reste ne se dit pas non plus
+            a_dire = "" if en_route and suite.empty() else " ".join(idee for idee, _ in autres)  # non prise : elle s'était déjà tue
+    if a_dire and parler_actif and not distant():
+        dire(a_dire, demande)
+
+def dire(a_dire, demande, ton=None, suite=None):
+    global parole, fin_parole
     with verrou_voix:
         if dernier_stop > demande:
             return
         parole = a_dire
         try:
             verifier_sortie()
-            pygame.mixer.music.unload()
-            fichier = voix.generer(a_dire, memoire.reglage("prive") == "oui")
-            while on_me_parle() and dernier_stop <= demande:  # on ne lui coupe pas la parole
-                time.sleep(0.05)
-            if dernier_stop > demande:
-                return
-            pygame.mixer.music.load(fichier)
-            forces = niveaux_voix(fichier)
-            pygame.mixer.music.play()
-            ilot.parle(a_dire, forces)
-            en_pause = False
-            while en_pause or pygame.mixer.music.get_busy():
-                if dernier_stop > demande:
-                    pygame.mixer.music.stop()
-                    log_ui("Système", "[JARVIS interrompu]")
-                    break
-                if on_me_parle() != en_pause:  # il parle : elle se tait tout de suite, et reprend si ce n'était pas pour elle
-                    en_pause = not en_pause
-                    pygame.mixer.music.pause() if en_pause else pygame.mixer.music.unpause()
-                time.sleep(0.05)
+            jouer(a_dire, lambda: dernier_stop > demande, ton, suite)
         except Exception as e:
             print("Voix indisponible :", type(e).__name__, e)
             ilot.parle(a_dire)  # sans haut-parleur, la réponse se lit dans ses yeux
@@ -244,7 +359,7 @@ def discuter_rapide(message_utilisateur):
     echanges = [{"role": "user" if qui == "Untel" else "assistant", "content": texte} for qui, texte in memoire.derniers_echanges(datetime.now(), tout=True)]
     corps = {"model": cerveau.qui_repond(), "stream": False, "think": False, "keep_alive": cerveau.garde(), "options": {"num_ctx": 8192, "num_predict": 250},
              "messages": [{"role": "system", "content": profil.personnaliser(CONSIGNE_LOCALE)}, *echanges, {"role": "user", "content": message_utilisateur}]}
-    return cerveau.demander_ollama("chat", corps, 40).get("message", {}).get("content", "").strip()
+    return cerveau.sans_mains(cerveau.demander_ollama("chat", corps, 40).get("message", {}).get("content", "").strip())
 
 def thread_vision_1fps():
     global dernier_texte_ecran
@@ -370,9 +485,10 @@ def si_repris():
 
 def reflechir(ordre, source):
     """L'avis du cerveau. S'il reparle entre-temps, tout s'arrête là : ni réponse, ni action."""
-    global en_cours
-    recu, debut, en_cours = queue.Queue(), pris_a, ordre
+    global en_cours, avance
+    recu, debut, en_cours, avance, au_loin = queue.Queue(), pris_a, ordre, None, distant()
     def penser():
+        ici.distant = au_loin  # sinon le PC commencerait à répondre à voix haute à une demande du téléphone
         try:
             recu.put(comprendre(ordre, source, lambda: dernier_repris > debut))
         except Exception as e:
@@ -384,7 +500,7 @@ def reflechir(ordre, source):
             time.sleep(.02)
         si_repris()
     finally:
-        en_cours = None
+        en_cours, ici.avance, avance = None, avance, None  # c'est la réponse à cette demande qui la finira, et aucune autre parole
     avis = recu.get()
     if isinstance(avis, Exception):
         raise avis
@@ -422,7 +538,7 @@ def entendre(ecoute, son, debut):
         return  # il parle à son téléphone, à côté du PC : elle l'entend déjà par là
     texte = ecoute.entendre(micro)
     il_parle, silence = verrou_voix.locked(), debut - fin_parole
-    if not texte or (il_parle or silence < 3) and oreille.est_echo(texte, parole):
+    if not texte or (il_parle or silence < 3) and oreille.est_echo(texte, f"{parole} {timbre.prononcer(parole)}"):  # certains mots se disent autrement qu'ils ne s'écrivent
         return
     if essai_micro:
         essai_micro.put(texte)
@@ -455,7 +571,7 @@ def entendre(ecoute, son, debut):
             if derniere_annonce[0]:
                 file_ordres.put(("Reprise", ordre))  # « pas maintenant » répond à ce qu'elle annonçait
             elif not arrete(mot):
-                parler("Dis-moi ?")
+                parler("Oui, dis-moi ?")
             return
     doute = appele is None  # son nom au milieu de la phrase : Claude saura si on lui parle ou si on parle de lui
     if doute:
@@ -593,6 +709,7 @@ def repondre(texte, ordre=None, a_voix_haute=True, local=False):
     if texte:
         prive = not cerveau.fournisseur()
         if ordre:
+            humeur.suivre(ordre)
             memoire.noter_echange("Untel" + memoire.SUR_CE_PC * prive, ordre)
         memoire.noter_echange("JARVIS" + memoire.SUR_CE_PC * (prive or local), texte)
         parler(texte) if a_voix_haute else log_ui("JARVIS", texte)
@@ -669,7 +786,7 @@ def brancher_mails():
 
 def brancher_secours():
     recu = demander_secret("Répondre pendant tes jeux", "Un jeu prend toute la carte graphique : je réfléchis alors en ligne, chez Cloudflare, avec ton compte gratuit. Partent là-bas ce que tu me demandes, ton prénom et nos trois derniers échanges en ligne. "
-                           "Ta mémoire, ton agenda, tes mails et ton écran restent ici.\n\n1. Ouvre la page et crée ton compte.\n2. Clique sur « Use REST API », puis « Create a Workers AI API Token ».\n3. Copie ici l'identifiant (Account ID) et le jeton.",
+                           "Ta mémoire, ton agenda, tes mails et ton écran restent ici.\n\n1. Ouvre la page et crée ton compte : gratuit, sans carte bancaire.\n2. Clique sur « Use REST API », puis « Create a Workers AI API Token ».\n3. Tout est déjà rempli : ne change rien, descends et clique sur le bouton bleu « Create API Token ».\n4. Copie ici le jeton, le long texte affiché une seule fois, et l'« Account ID », écrit sur la même page.",
                            autre="Account ID", quoi="Jeton (API Token)", lien=secours.PAGE)
     return secours.brancher(*recu) if recu else "D'accord, on verra le secours plus tard."
 
@@ -740,7 +857,7 @@ def montrer_son():
         trouves = appareils(genre)
         choisi = memoire.reglage(cle) if memoire.reglage(cle) in trouves else ""
         lignes += [{"nom": f"{genre}:{nom}", "titre": nom or "Celui de Windows", "detail": titre, "branche": nom == choisi, "etat": "Utilisé", "bouton": "Essayer" if nom == choisi else "Choisir"} for nom in ["", *trouves]]
-    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Mon micro et mon casque", "comptes": lignes, "note": "Choisir l'essaie aussitôt. Le réveil sonne là où je parle : pense-y si c'est un casque."})
+    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Mon micro et mon casque", "comptes": lignes, "note": "Choisir l'essaie aussitôt. Le réveil sonne là où je parle : pense-y si c'est un casque. Et pour choisir ma voix, dis « change de voix »."})
 
 def choisir_son(genre, nom):
     """Garde ce choix et l'essaie : elle parle dans la sortie, ou répète ce que le micro entend."""
@@ -763,10 +880,94 @@ def choisir_son(genre, nom):
     finally:
         essai_micro = None
 
+SIGNALER = re.compile(r"(?:je (?:veux|voudrais|peux) |comment )?(?:signaler?|rapporter?) (?:un |le |ce |des )?(?:problemes?|bugs?|soucis?)")
+
+def signaler():
+    """De quoi raconter un problème à l'auteur. Rien de personnel, et rien ne part tout seul."""
+    try:
+        with open(os.path.join(ICI, "journal.log"), encoding="utf-8", errors="replace") as f:
+            journal = f.read()
+    except OSError:
+        journal = ""
+    pannes = re.findall(r"^([A-ZÀ-Ü][\wÀ-ÿ' ]{3,50}) : (\w*(?:Error|Exception|Refused|Timeout)\w*)", journal, re.M)  # le nom de la panne, jamais ce qui la suit
+    try:
+        carte = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        carte = ""
+    lignes = [f"Version : {mise_a_jour.installee()['version'] if memoire.PARTAGE else 'personnelle'}", f"Windows : {platform.version()}", f"Mémoire : {psutil.virtual_memory().total / 2**30:.0f} Go, {psutil.cpu_count()} cœurs",
+              f"Carte : {carte or 'pas de carte NVIDIA'}", f"Cerveau : {cerveau.modele_local() if cerveau.repond() else 'éteint'}", f"Voix : {timbre.choisie() or 'ancienne'}",
+              "Pannes : " + (", ".join(f"{quoi} ({erreur}) x{pannes.count((quoi, erreur))}" for quoi, erreur in dict.fromkeys(pannes)) or "aucune")]
+    page = {"lien": mise_a_jour.installee()["adresse"].split("/releases")[0] + "/issues/new"} if memoire.PARTAGE else {}
+    cartes.montrer({"id": "probleme", "forme": "texte", "titre": "Signaler un problème", "copier": True, **page,
+                    "texte": "Raconte ce que tu as dit, ce que j'ai fait, et ce que tu attendais. Ajoute ceci, il n'y a rien de personnel :\n\n" + "\n".join(lignes)})
+    return "Voilà de quoi le raconter. Rien n'est parti : c'est toi qui l'envoies."
+
+voix_en_route = threading.Lock()
+
+def telecharger_voix():
+    """Ses nouvelles voix, après un clic. La carte montre où ça en est."""
+    if not voix_en_route.acquire(blocking=False):
+        return None
+    try:
+        dites = set()
+        def avance(part):
+            if (dizaine := int(part * 10)) not in dites:
+                dites.add(dizaine)
+                montrer_voix(f"téléchargement, {dizaine * 10} %")
+        timbre.telecharger(avance)
+    except Exception as e:
+        print("Voix à télécharger :", type(e).__name__, e)
+        montrer_voix("le téléchargement s'est coupé")
+        return "Le téléchargement de mes voix s'est coupé. Rien n'est changé, tu peux réessayer."
+    finally:
+        voix_en_route.release()
+    montrer_voix()
+    return "Mes nouvelles voix sont là. Choisis celle qui te plaît."
+
+def montrer_voix(etat=None):
+    """Toutes ses voix, l'ancienne comprise. `etat` : où en est leur téléchargement."""
+    choisie, paquet = timbre.choisie(), timbre.a_telecharger()
+    lignes = [("", "Ancienne voix", "celle d'avant, la plus légère pour ce PC"), *((cle, fiche["nom"], fiche.get("detail", "")) for cle, fiche in timbre.presentes().items())]
+    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Sa voix", "note": "Choisir la fait parler aussitôt. Tout se fabrique sur ce PC, et son ton change avec ce que tu lui dis.", "comptes": [
+        {"nom": f"voix:{cle}", "titre": nom, "detail": detail, "branche": cle == (choisie or ""), "etat": "Sa voix", "bouton": "Écouter" if cle == (choisie or "") else "Choisir"} for cle, nom, detail in lignes[1:] + lignes[:1]]
+        + ([{"nom": "voix:telecharger", "titre": "Ses nouvelles voix", "detail": etat or f"à télécharger une fois, {paquet['taille'] / 1e6:.0f} Mo", "branche": False, "bouton": "Télécharger"}] if paquet else [])})
+
+def choisir_voix(cle):
+    if cle == "telecharger" and timbre.a_telecharger():
+        return telecharger_voix()
+    if cle and cle not in timbre.presentes():
+        return "Cette voix n'est plus sur ce PC."
+    memoire.regler("timbre", cle)
+    montrer_voix()
+    return "Voilà, c'est moi. Dis-moi quelque chose, pour voir."
+
+def changer_de_voix(mot):
+    """« change de voix » montre la liste ; « prends la voix de la fille » la choisit. None si ce n'est pas la demande."""
+    mot = re.sub(r"\bvoi(?:es?|t|s)\b", "voix", mot)  # l'écoute écrit parfois « change de voie »
+    if "voix" not in mot:
+        return None
+    noms = {re.split("[ ']", normaliser(fiche["nom"]))[-1]: cle for cle, fiche in timbre.presentes().items()}
+    nommee = re.fullmatch(rf"{_PRENDRE}(?:la |une |ta |cette )?voix (?:de |du |d')?(?:la |le |l'|une? )?(?:petite? |jeune )?({'|'.join({'garcon', 'fille', 'homme', 'femme', *noms})})(?: plutot)?{_POLI}", mot)
+    if nommee and nommee[1] in noms:
+        return choisir_voix(noms[nommee[1]])
+    if noms and ANCIENNE_VOIX.fullmatch(mot):
+        return choisir_voix("")
+    if not nommee and not MONTRER_VOIX.fullmatch(mot):
+        return None
+    if not noms and timbre.a_telecharger():
+        montrer_voix()
+        return "J'ai de nouvelles voix à télécharger, si tu veux. C'est dans la liste."
+    if not noms:
+        return "Je n'ai qu'une voix pour l'instant."
+    montrer_voix()
+    return "Choisis dans la liste, je te fais écouter."
+
 def changer_compte(nom, brancher):
     """Un clic sur l'écran des comptes : ouvrir une liste de marques, brancher, ou débrancher. Débrancher efface l'accès du coffre et ce qui en venait."""
     if str(nom).split(":")[0] in SONS:
         return choisir_son(*nom.split(":", 1))
+    if str(nom).startswith("voix:"):
+        return choisir_voix(nom.split(":", 1)[1])
     if nom in ECRANS:
         return montrer_comptes(nom)
     if nom not in BRANCHER:
@@ -937,9 +1138,15 @@ def geste_carte(geste):
         montrer_comptes()
     elif quoi == "son":
         montrer_son()
+    elif quoi == "timbre":
+        montrer_voix()
+    elif quoi == "probleme":
+        en_fond(signaler)
     elif quoi == "telephone":
         sans_micro.set() if geste.get("quoi") == "sans micro" else sans_micro.clear()
     elif quoi == "compte":
+        if str(geste.get("nom")).split(":")[0] in ("voix", *SONS):
+            interrompre()  # l'essai n'attend pas la fin de sa phrase
         en_fond(changer_compte, geste.get("nom"), geste.get("brancher") is True)
     elif quoi == "demarrage":
         basculer_demarrage()
@@ -1014,6 +1221,7 @@ def basculer_demarrage():
         lien = win32com.client.Dispatch("WScript.Shell").CreateShortcut(DEMARRAGE)
         lien.TargetPath, lien.WorkingDirectory = os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), ICI
         lien.Arguments = ("-s -E " if memoire.PARTAGE else "") + f'"{os.path.join(ICI, "lanceur.pyw")}"'
+        lien.IconLocation = f"{logo.ICONE},0"
         lien.Save()
     envoyer_reglages()
 
@@ -1122,6 +1330,7 @@ def comprendre(ordre, source, arret=None):
     texte = jugement.situation(ordre, {**contexte, "echanges": memoire.echanges_sur_place(datetime.now())})
     prive = image or source == "Courrier" or memoire.SECRET.search(ordre)
     leger = None if prive else jugement.situation(ordre, {"moment": memoire.moment(datetime.now()), "echanges": [ligne for q, r in secours.echanges for ligne in (("Untel", q), ("JARVIS", r))]})
+    cerveau.a_la_volee, cerveau.deja_dit = preparer_voix(ordre) if parler_actif and timbre.choisie() else lambda _: None, lambda: avance and avance[0]
     try:
         return cerveau.sur_place(texte, ordre, leger, image, arret)
     except (RuntimeError, ValueError) as e:
@@ -1144,8 +1353,8 @@ def traiter_sans_claude(ordre, a_voix_haute):
 
 def faire_patienter(fini):
     """À froid, le modèle met une dizaine de secondes à se charger : un silence ferait croire à une panne."""
-    if not fini.wait(5):
-        parler("Un instant.")
+    if not fini.wait(5) and not avance:
+        parler("Une petite seconde.")
 
 def suivre_les_noms(avant):
     if (profil.assistant(), profil.utilisateur()) != avant:
@@ -1176,6 +1385,7 @@ def traiter(ordre, source):
             avis = reflechir(ordre, source)
         finally:
             fini.set()
+    humeur.sentir(ordre, avis)
     if avis is None:
         traiter_sans_claude(ordre, a_voix_haute)
         return
@@ -1322,7 +1532,9 @@ def proposer_mise_a_jour(demandee=False):
 def thread_mise_a_jour():
     time.sleep(60)
     if mise_a_jour.confirmer():
-        parler("La mise à jour est installée.")
+        if neuves := timbre.a_telecharger():
+            montrer_voix()
+        parler("La mise à jour est installée." + " J'ai de nouvelles voix à télécharger, si tu veux. C'est dans la liste." * bool(neuves))
     while memoire.PARTAGE:
         present, occupe = initiative.presence()
         aujourdhui = datetime.now().strftime("%F")
@@ -1333,6 +1545,18 @@ def thread_mise_a_jour():
 
 _SON = r"(?:micros?|casques?|haut parleurs?|sortie (?:son|audio))"
 CHOISIR_SON = re.compile(rf"(?:(?:choisi[srt]*|choisir|change[rz]?|regle[rz]?|montre|ouvre)(?: moi)? (?:de |mon |ma |mes |le |la |les |un autre |une autre )*)?(?:mon |mes )?{_SON}(?: et (?:de |mon |ma |mes |le |la )?{_SON})?")
+# « change de voix », « t'as quoi comme voix ? », « j'aime pas ta voix » : la liste. « Parle avec une voix de femme » : changer_de_voix la prend
+_ENVIE = r"(?:(?:est ce que )?(?:je (?:veux|voudrais|peux|prefere|choisis)|j'aimerais|tu (?:peux|pourrais|veux)|(?:peux|pourrais) tu|on peut)(?: bien)?(?: que tu)? )?"
+_ESSAYER = r"(?:change[rsz]?|choisi[srt]?|choisir|essa[iy]e[rsz]?|ecoute[rz]?|entendre|voir|montre[rz]?|fais (?:moi )?(?:ecouter|entendre|voir))(?: moi)? "
+_PRENDRE = rf"{_ENVIE}(?:{_ESSAYER}|(?:re)?(?:mets?|mettre|prends?|prendre|garde[rz]?|utilise[rz]?|passe[rz]?|parle[rz]?|avoir|reviens|revenir|retourne[rz]?)(?: toi| moi)? )?(?:plutot )?(?:avec |sur |pour |a )?"
+_POLI = r"(?:,? (?:s'il (?:te|vous) plait|stp|merci))?"
+MONTRER_VOIX = re.compile(rf"(?:{_ENVIE}{_ESSAYER}(?:de |ta |tes |la |les |cette |une? |d'autres? |autres? |toutes )*voix"
+                          rf"|{_PRENDRE}(?:(?:une |d')autres? voix|(?:ta|la) voix d'avant|une voix (?:(?:un peu )?(?:plus|moins) (?!fort)\w+|(?:de |d')\w+|grave|aigue|douce|masculine|feminine|differente|normale|naturelle))"
+                          r"|(?:(?:ouvre|affiche|montre|donne)(?: moi)? )?(?:la )?liste (?:de tes|des|de) voix"
+                          r"|(?:(?:est ce que )?(?:tu as|t'as|y a) )?(?:quoi comme|quelles?(?: sont (?:tes|les))?|combien de|d'autres|plusieurs|c'est quoi (?:tes|les)(?: autres)?) voix(?: (?:est ce que )?(?:tu as|t'as|as tu|disponibles?))?"
+                          r"|(?:je n'aime|j'aime|je (?:ne )?supporte) (?:pas|plus) (?:du tout |trop |vraiment |beaucoup )?(?:ta|cette) voix|(?:ta|cette) voix (?:ne )?me plait (?:pas|plus)(?: du tout| trop)?"
+                          rf"|(?:ta|cette) voix est (?:trop |vraiment |super )?(?:moche|nulle|horrible|enervante|agacante|desagreable|bizarre)){_POLI}")
+ANCIENNE_VOIX = re.compile(rf"{_PRENDRE}(?:l'ancienne|ta vieille) voix{_POLI}")  # « la voix d'avant » peut être celle d'hier : la liste
 
 REFUS = {"non", "non merci", "pas maintenant", "plus tard", "laisse", "laisse tomber", "stop", "arrete", "tais toi", "silence", "pas envie"}
 
@@ -1340,7 +1564,7 @@ TOUCHES = {"fenetre": "J", "micro": "M"}
 
 def capacites():
     return ["« Rappelle-moi demain à 10 h d'appeler le garage »", "« Réveille-moi à 7 h »", "« Quel temps fera-t-il demain ? »", "« Quel est le délai pour contester une amende ? »", "« Ouvre YouTube », « cherche une recette de crêpes »",
-            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Ne me dérange pas pendant une heure »",
+            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Ne me dérange pas pendant une heure »",
             "« Coupe ton micro », « ferme-toi »" + (f", ou Ctrl + Alt + {TOUCHES['micro']}" if TOUCHES["micro"] else ""), "Tout le reste : « ouvre le guide »"]
 
 def guide():
@@ -1438,23 +1662,32 @@ def une_demande(ordre, source):
         print("Demande non traitée :", type(e).__name__, e)
         (repondre if distant() else parler)("Je n'ai pas réussi à traiter ta demande. Réessaie, ou dis-le autrement." if cerveau.repond() else "Mon cerveau ne répond pas. J'essaie de le relancer, redemande-moi dans une minute.")
     finally:
+        lacher()
         repos()
 
 BONJOUR = 1.2  # secondes : le temps d'ouvrir les yeux avant sa première phrase
 
+def faire_connaissance():
+    """La toute première ouverture. Une seule liste tient à l'écran : son micro et son casque s'il y a le choix, sinon ses voix."""
+    memoire.regler("presente", "oui")
+    voix, exemple, liste = timbre.presentes(), ": que sais-tu faire ?", ""
+    if any(len(appareils(genre)) > 1 for genre in SONS):
+        montrer_son()
+        exemple, liste = "de changer de voix, ou ce que je sais faire." if voix else exemple, " Choisis ton micro et ton casque dans la liste."
+    elif voix:
+        montrer_voix()
+        liste = " Et choisis la voix qui te plaît dans la liste."
+    parler(f"Enchanté‹e› Untel. Je suis Jarvis. Pour me parler, commence par mon nom. Demande-moi par exemple {exemple}{liste}")  # la liste en dernier : un clic le coupe, et ce bonjour ne revient pas
+
 def thread_cerveau():
     global derniere_annonce, pris_a
+    threading.Thread(target=timbre.prechauffer, daemon=True).start()
     claude.preparer()
     bruits.pretes.wait(2)  # sans quoi elle ouvrirait les yeux en silence
     ilot.saluer()
     time.sleep(BONJOUR)
-    if memoire.PARTAGE and memoire.reglage("presente") != "oui":  # la toute première fois
-        memoire.regler("presente", "oui")
-        if len(appareils("micro")) > 1 or len(appareils("sortie")) > 1:
-            montrer_son()
-            parler("Enchanté Untel. Je suis Jarvis. Choisis ton micro et ton casque dans la liste. Ensuite, commence par mon nom pour me parler. Demande-moi par exemple : que sais-tu faire ?")
-        else:
-            parler("Enchanté Untel. Je suis Jarvis. Pour me parler, commence par mon nom. Demande-moi par exemple : que sais-tu faire ?")
+    if memoire.PARTAGE and memoire.reglage("presente") != "oui":
+        faire_connaissance()
     else:
         parler('Systèmes en ligne. Bonjour Untel.')
     en_fond(demander_permission)
@@ -1538,7 +1771,13 @@ def thread_cerveau():
             continue
         if CHOISIR_SON.fullmatch(mot):
             montrer_son()
-            repondre("Choisis dans la liste, je l'essaie aussitôt.", ordre)
+            repondre("Choisis dans la liste, et on fait un essai.", ordre)  # « je l'essaie » s'entendait « je laissais »
+            continue
+        if SIGNALER.fullmatch(mot):
+            repondre(signaler(), ordre)
+            continue
+        if dit := changer_de_voix(mot):
+            repondre(dit, ordre)
             continue
         if TELEPHONE.fullmatch(mot):
             repondre("On y va, étape par étape.", ordre)
@@ -1640,4 +1879,5 @@ if telephone.branche():
     ouvrir_telephone()
 
 if __name__ == "__main__":
+    threading.Thread(target=logo.habiller, daemon=True).start()
     threading.Event().wait()  # la fenêtre vit dans cartes.py ; JARVIS s'arrête par os._exit
