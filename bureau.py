@@ -2,6 +2,7 @@
 import ctypes
 import difflib
 import os
+import math
 import re
 import threading
 import time
@@ -178,6 +179,39 @@ def comprendre(ordre):
 
 # --- Ce qu'elle fait
 
+curseurs = None  # jarvis_vocal y met ses curseurs : une fonction qui reçoit [(x, y, clic)]. Sans elle, les fenêtres se déplacent toutes seules
+NOSIZE, SANS_ATTENDRE = win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE, 0x4000  # SWP_ASYNCWINDOWPOS : une application lente ne fait pas saccader les autres
+
+
+def _emmener(cibles):
+    """[(fenêtre, sa place : x, y, largeur, hauteur)]. Un curseur attrape chaque fenêtre par son titre et l'emmène, toutes en même temps ; à l'arrivée, elle prend sa taille."""
+    if curseurs and len(cibles) <= 3:
+        departs = [win32gui.GetWindowRect(h) for h, _ in cibles]
+        prises = [((g + d) // 2, t + 14) for g, t, d, _ in departs]
+        poses = [(int(x + l / 2), int(y + 14)) for _, (x, y, l, _) in cibles]
+        try:
+            curseurs([(x, y, True) for x, y in prises])
+            time.sleep(.34)
+            curseurs([(x, y, False) for x, y in poses])
+            debut, courbes = time.perf_counter(), []
+            for (x0, y0), (x1, y1) in zip(prises, poses):  # le même chemin et la même allure que ses curseurs (cartes.Curseur.aller)
+                loin = math.hypot(x1 - x0, y1 - y0)
+                courbes.append(((x0, y0), ((x0 + x1) / 2 - (y1 - y0) * .16, (y0 + y1) / 2 + (x1 - x0) * .16), (x1, y1), int(min(300, 130 + loin * .2)) / 1000))
+            while (e := time.perf_counter() - debut) < .3:
+                for (h, _), (g, t, _, _), (a, b, c, duree) in zip(cibles, departs, courbes):
+                    p = min(1.0, e / duree)
+                    p = 4 * p ** 3 if p < .5 else 1 - (2 - 2 * p) ** 3 / 2
+                    x, y = (a[k] * (1 - p) ** 2 + b[k] * 2 * p * (1 - p) + c[k] * p * p for k in (0, 1))
+                    win32gui.SetWindowPos(h, win32con.HWND_TOP, int(g + x - a[0]), int(t + y - a[1]), 0, 0, NOSIZE | SANS_ATTENDRE)
+                time.sleep(.011)
+        except win32gui.error as e:
+            print("Curseurs :", e.args[0])
+        finally:
+            curseurs([])
+    for h, (x, y, l, H) in cibles:
+        _poser(h, x, y, l, H)
+
+
 def _sur(h, places):
     """L'écran où se trouve l'essentiel de cette fenêtre."""
     if win32gui.GetWindowPlacement(h)[1] == win32con.SW_SHOWMINIMIZED:
@@ -245,16 +279,17 @@ def _deplacer(h, vers, places):
         x, y = X0 + max(0, min(g - x0, X1 - X0 - l)), Y0 + max(0, min(t - y0, Y1 - Y0 - H))
     else:
         x, y = X0 + part(g - x0, x1 - x0 - (d - g)) * (X1 - X0 - l), Y0 + part(t - y0, y1 - y0 - (b - t)) * (Y1 - Y0 - H)
-    _poser(h, x, y, l, H)
+    _emmener([(h, (x, y, l, H))])
     if agrandie:
         win32gui.ShowWindow(h, win32con.SW_MAXIMIZE)
 
 
 def _moitie(h, cote, zone):
+    """Sa place pour occuper cette moitié d'écran. Elle sort d'abord du plein écran."""
     _normale(h)
     x0, y0, x1, y1 = zone
     large, (mg, mh, md, mb) = (x1 - x0) // 2, _bords(h)
-    _poser(h, (x0 if cote == "gauche" else x1 - large) - mg, y0 - mh, large + mg + md, y1 - y0 + mh + mb)
+    return (x0 if cote == "gauche" else x1 - large) - mg, y0 - mh, large + mg + md, y1 - y0 + mh + mb
 
 
 def _tout(reduire):
@@ -321,8 +356,7 @@ def faire(geste, qui, ou, ouvrir=None):
             if None in paire or paire[0] == paire[1]:
                 return "Je ne vois pas ces deux fenêtres ouvertes."
             zone = places[_sur(paire[1], places)][1]
-            for h, cote in zip(paire, ("gauche", "droite")):
-                _moitie(h, cote, zone)
+            _emmener([(h, _moitie(h, cote, zone)) for h, cote in zip(paire, ("gauche", "droite"))])
             return "Voilà, côte à côte."
         h, neuve = trouver(qui), False
         if not h and geste == "ecran" and ouvrir and qui:
@@ -360,7 +394,7 @@ def faire(geste, qui, ou, ouvrir=None):
             return f"C'est fait. {nom_} est sur {_dire_ecran(vers, places)}." if _sur(h, places) == vers else f"Je n'ai pas réussi à déplacer {nom}."
         _retenir(h)
         if geste == "moitie":
-            _moitie(h, ou, places[ici][1])
+            _emmener([(h, _moitie(h, ou, places[ici][1]))])
             return "C'est fait."
         if geste == "fermer":
             programme = next((p for f, p, _ in ouvertes() if f == h), "")

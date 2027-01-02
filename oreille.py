@@ -14,7 +14,10 @@ from Workspace.assistant_local import normaliser
 
 NOM = re.compile(r"\b[jg]['’]?\s?h?[ae]r?v[iy](?:s+e?|ce|x|t|e)?\b", re.I)
 AVANT_LE_NOM = re.compile(r"(?:(?:dis[- ]moi|dis|s['’]il te pla[iî]t|hey|hé|eh|ok|oui|non|bon|alors|et|euh|allez|écoute|attends|salut|bonjour|bonsoir|coucou|merci|allô)\W*)*", re.I)
-INVENTIONS = re.compile(r"sous-titr|amara\.org|cette vidéo|abonnez-vous", re.I)  # ce que Whisper écrit quand il n'entend que du bruit
+# Ce que Whisper écrit quand il n'entend que du bruit : « Sous-titrage ST' 501 », « Merci d'avoir regardé cette vidéo ». Mais « mets les sous-titres » et « mets cette vidéo en grand » sont de vrais ordres.
+_ORDRE = r"(?:mets?|mais|met|active|d[ée]sactive|enl[èe]ve|coupe|vire|affiche|retire|remets?|montre|agrandis|passe|lance|ferme|arr[êe]te)[rsz]?(?: moi)? (?:les |des |la |de )?"
+INVENTIONS = re.compile(r"sous-titr|amara\.org|cette vidéo|abonnez-vous", re.I)
+COMMANDE = re.compile(rf"{_ORDRE}(?:sous-titres?\b(?! (?:r[ée]alis|par |fait))|cette vidéo)", re.I)
 LIVRE = Path(__file__).resolve().parent / "Modeles" / "whisper-small"  # fourni avec la version partagée
 PONCTUATION = " ,.!?:;-"
 # « Mets » et « mais », « lis » et « lit » sont le même son : en tête d'une phrase qui lui est adressée, c'est un ordre.
@@ -26,7 +29,12 @@ PAREILS = ((rf"(?:mais|met|m['’]est|main?) {SUITE}(?!.*\b(?:est|sont|était|a|
            (r"t[ée]l[ée]\W*$", "t'es là"),  # dit seul, « télé » n'est pas un ordre : c'est « t'es là ? », cinq fois sur six
            (r"(branche|connecte) mat[ée](?:rie|ri|l[ée]e?|lier|let)s?\W*$", r"\1 ma télé"),  # entendu « connecte materie »
            (r"d[ée]marqu(?:e|es|er) (?!toi\b)(?=\S)", "démarre "),  # « démarque Star Citizen » : le même son, à une lettre près
-           (rf"(?:étends?|étant) {SUITE}", "éteins "), (r"(?:lis )?mes (?:mes|mains?|mâles?|mêmes?|mets)\W*$", "lis mes mails"), (r"(?:l['’]im\w*[ée]\w*ille|lime et m\w+|une? m[ae]\w*ille)\W*$", "lis mes mails"), (r"(?:on|en) registres? ", "enregistre "), (r"[ck]lipsa\W*$", "clippe ça"))
+           (rf"(?:étends?|étant|étans|étangs?|et teins?|é teint) {SUITE}", "éteins "), (r"(?:lis )?mes (?:mes|mains?|mâles?|mêmes?|mets)\W*$", "lis mes mails"), (r"(?:l['’]im\w*[ée]\w*ille|lime et m\w+|une? m[ae]\w*ille)\W*$", "lis mes mails"), (r"(?:on|en) registres? ", "enregistre "), (r"[ck]lipsa\W*$", "clippe ça"),
+           # Entendus le 02/01/2027 dans les nouveautés dites par ses voix (Bancs/oreille_nouveautes.py)
+           (r"nouvel(?:le)?s? (?:anglais|onglets?|onglais|anglet)\W*$", "nouvel onglet"), (r"(?:clic|click|clik|klik)s? (?=\S)", "clique "), (r"(?:danses|dansent|dance|dances|danser|d'anse)\W*$", "danse"),
+           (r"mes (?:in|un|en|an)[ -]?t[eè]mes? ", "mets un thème "), (r"m[êeè]l(?:e|er|ez) (?:les |le |des )?sons? ", "mets les sons "), (r"m[eé]l ?(?:tem|teme|thème|otin|atin|etin) ", "mets le thème "), (r"m[ée]tal m[ée]tal\W*$", "mets le thème métal"),
+           (rf"fait {SUITE}", "fais "), (r"m[ée]durap\b", "mets du rap"), (r"remotes?\W*$", "remonte"), (r"(?:tige|cage|âge) (pr[ée]c[ée]dente|suivante)\W*$", r"page \1"), (r"(?:face|passe|fasse|place|pas ce) (?:à|a|la|ta) pub\W*$", "passe la pub"),
+           (r"((?:re)?(?:mets?|met|mais|passe|prends?|active|essaie)\b.*\b(?:th[eè]me|sons)) (?:du monde|(?:du |de )?d[ée]mo(?:nt)?s?)\W*$", r"\1 démon"), (r"(cherche .+) sur cet(?:te)? (?:tâche|cage|âge)\W*$", r"\1 sur cette page"))
 
 
 def trouver_nom(texte):
@@ -78,7 +86,7 @@ class Oreille:
                                              without_timestamps=True, max_new_tokens=jetons, initial_prompt=exemples)
         texte = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.35)
         texte = " ".join(phrase for phrase in re.split(r"(?<=[.!?]) +", texte) if not recite(phrase))
-        return "" if INVENTIONS.search(texte) else texte
+        return "" if INVENTIONS.search(texte) and not COMMANDE.search(texte) else texte
 
 
 def corriger(ordre):
@@ -92,10 +100,11 @@ CONNUS = """t'es là|tu m'entends|allume les LED|allume LED|éteins les LED|éte
 allume la télé|éteins la télé|mets Netflix sur la télé|monte le son de la télé|baisse le son de la télé|coupe le son de la télé|monte le son|baisse le son|coupe le son|remets le son|mets de la musique|pause musique|musique suivante
 lis mes mails|mes mails|mes mails importants|mes rappels|mes démarches|mes rendez-vous|mon agenda|mes comptes|mes jeux Steam|quoi de neuf|les nouvelles|quel temps fait-il|quelle heure est-il|que sais-tu faire|tes commandes|répète
 enregistre ce qui vient de se passer|garde ce moment|fais un clip|clippe ça|filme ma partie|filme mon écran|arrête de filmer|arrête l'enregistrement|prends une capture d'écran|regarde mon écran
-ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|coupe tes bruits|remets tes bruits|libère la carte graphique|tableau de bord
+ouvre Discord|ouvre Spotify|ouvre YouTube|ouvre Netflix|ouvre Steam|ouvre le bloc-notes|ouvre la calculatrice|mode concentration|mode privé|mode connecté|mode calme|mode normal|coupe ton micro|coupe tes bruits|remets tes bruits|libère la carte graphique|reprends la carte graphique|reviens normal|tableau de bord
 mets-toi à jour|mise à jour|cherche une mise à jour|les nouveautés|les actualités|montre mes comptes|branche mes comptes|gère mes comptes|ouvre le guide|ouvre la liste des commandes|le guide|montre le guide|ouvre le tableau de bord|ouvre gaming guard|comment va le PC|comment va mon PC
 redémarre-toi|branche ma télé|connecte ma télé|reprends la musique|remets la musique|parle plus fort|parle moins fort|monte ta voix|baisse ta voix|parle loupiot|parle avec des mots|parle normalement|tu as dit quoi|change de voix|montre tes voix|mets la voix du garçon|mets la voix de la fille|mets la voix de l'homme|mets la voix de la femme
-libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi|branche mon iPhone|connecte mon iPhone|branche mon téléphone|connecte mon téléphone""".replace("\n", "|").split("|")
+libère ta mémoire|libère la mémoire|montre ta fenêtre|ouvre ta fenêtre|affiche ta fenêtre|cache ta fenêtre|ferme ta fenêtre|détache ça|détache la carte|détache la fenêtre|ferme ça|ferme la carte|ferme les cartes|tais-toi|branche mon iPhone|connecte mon iPhone|branche mon téléphone|connecte mon téléphone|
+danse|arrête de danser|nouvel onglet|recharge la page|page précédente|page suivante|passe la pub|mets les sous-titres|enlève les sous-titres|montre les numéros|montre tes curseurs|va tout en bas|va tout en haut|change de thème|thème suivant|montre tes thèmes|ouvre les réglages|montre les premiers pas|où j'en étais|préviens-moi sur mon téléphone""".replace("\n", "|").split("|")
 SONS = [(re.compile(motif), son) for motif, son in (
     (r"\b(?:t'es|tes|est|es|et|ai|ait|aies?)\b", lambda m: "te" if m[0][0] == "t" else "e"), (r"['’ -]", " "), (r"ph", "f"), (r"th", "t"), (r"(?<![cs])h", ""), (r"e?aux?\b|e?au", "o"), (r"oi", "wa"), (r"ou", "U"), (r"qu|k|q|c(?=[aouUlr])|c\b", "k"), (r"c(?=[eiy])|ss|ç", "s"),
     (r"(?:ai|ei)(?=n|m)", "i"), (r"ai|ei", "e"), (r"gu(?=[ei])", "G"), (r"g(?=[eiy])", "j"), (r"(?:[ae][nm])(?![aeiouyUnm])", "A"), (r"(?:o[nm])(?![aeiouyUnm])", "O"), (r"(?:[iyu][nm])(?![aeiouyUnm])", "I"), (r"y", "i"),

@@ -14,6 +14,11 @@ AUBE = 5 * 60  # la journée d'Untel commence à 5 h : finir à 1 h du matin com
 SUJETS = {"briefing": "le briefing du matin", "bilan": "le bilan du soir", "alerte": "les alertes du PC"}
 
 
+def carte_prise():
+    """Vrai si un jeu a besoin de la carte graphique : il lui rend la place et répond en ligne. Pour un film en plein écran, il se tait mais garde son cerveau."""
+    return presence()[1] and not jeux.film()
+
+
 def presence():
     """(Untel est devant le PC, il joue ou une application occupe tout l'écran). Un jeu compte aussi en fenêtré ou réduit : il garde la carte graphique."""
     inactif = (win32api.GetTickCount() - win32api.GetLastInputInfo()) / 1000

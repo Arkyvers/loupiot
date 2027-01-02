@@ -72,13 +72,18 @@ def _coli(*mots, **options):
     return [python, "-s", "-E", "coli", *mots], dict(cwd=DOSSIER / "moteur", env=os.environ | RESERVE | {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}, creationflags=subprocess.CREATE_NO_WINDOW, **options)
 
 
+def carte_libre():
+    """Les Mo libres sur la carte graphique ; 0 si on ne peut pas le savoir."""
+    try:
+        return int(subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return 0
+
+
 def _place(rendus=0):
     """Vrai si la carte et la mémoire sont assez libres. Un jeu réduit garde la carte : sans cela, on chargerait 16 Go par-dessus."""
-    try:
-        carte = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return int(carte.split()[0]) + rendus >= CARTE_LIBRE and psutil.virtual_memory().available >= MEMOIRE_LIBRE
-    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
-        return False
+    libre = carte_libre()
+    return bool(libre) and libre + rendus >= CARTE_LIBRE and psutil.virtual_memory().available >= MEMOIRE_LIBRE
 
 
 def demarrer(rendre_la_carte=lambda: None, attente=60):

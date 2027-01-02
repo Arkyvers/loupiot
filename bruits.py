@@ -4,11 +4,14 @@ import os
 import sys
 import threading
 import time
-from functools import lru_cache
+from functools import lru_cache, wraps
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")  # sinon pygame écrit dans la sortie de cartes.py, réservée à ses gestes ; les pannes aussi vont ailleurs
 import numpy as np
 import pygame
+
+import glitch
+import mondes
 
 CADENCE = 44100
 RE4, FA4, LA4, SI4, RE5, MI5, FA5, LA5, SI5, RE6, FA6, LA6 = 293.66, 369.99, 440.0, 493.88, 587.33, 659.26, 739.99, 880.0, 987.77, 1174.66, 1479.98, 1760.0  # cinq notes seulement : deux sons qui tombent ensemble s'accordent toujours
@@ -58,29 +61,45 @@ def _bruit(n, centre, largeur, graine):
     return son / np.sqrt(np.mean(son ** 2))
 
 
+monde = ""  # « 8bit », « metal »… : les mêmes bruits, joués par d'autres instruments (mondes.py) ; « rebelle » : glitchés
+
+
+def _selon_le_monde(instrument):
+    """Les notes et les instants ne changent jamais d'un monde à l'autre : le son reste calé sur l'animation."""
+    @wraps(instrument)
+    def jouer(*arguments, **options):
+        return (mondes.instrument(monde, instrument.__name__) or instrument)(*arguments, **options)
+    return jouer
+
+
+@_selon_le_monde
 def goutte(depart, arrivee, duree, courbe=glissade, chute=None, attaque=.004):
     """Une bulle : elle monte ou descend d'un trait et s'éteint."""
     t = _temps(duree)
     return _onde(depart * (arrivee / depart) ** courbe(t / duree), t) * _enveloppe(t, attaque, chute or duree / 3)
 
 
+@_selon_le_monde
 def cloche(note, chute=.22):
     """Du verre qu'on effleure."""
     t = _temps(chute * 5)
     return sum(force * np.sin(TOUR * note * rang * t) * _enveloppe(t, .003, chute * dure) for rang, force, dure in ((1, 1, 1), (2.003, .22, .55), (3.01, .13, .3), (5.02, .04, .16)))
 
 
+@_selon_le_monde
 def bois(note, chute=.09):
     """Une lame de marimba sous un maillet doux."""
     t = _temps(chute * 5)
     return sum(force * np.sin(TOUR * note * rang * t) * _enveloppe(t, .002, chute * dure) for rang, force, dure in ((1, 1, 1), (3.93, .16, .3), (9.2, .03, .12))) + .1 * _bruit(len(t), 1800, .7, 3) * np.exp(-t / .006) * np.clip(t / .001, 0, 1)
 
 
+@_selon_le_monde
 def frottement(centre, duree, largeur=.6, graine=1, attaque=.002):
     t = _temps(duree)
     return _bruit(len(t), centre, largeur, graine) * _enveloppe(t, attaque, duree / 4)
 
 
+@_selon_le_monde
 def chante(points, duree, bouche=((0, 420),), chute=.07, vibrato=0.0, air=.02):
     """Sa petite voix. `points` : (instant, note) ; la hauteur glisse de l'une à l'autre. `bouche` : (instant, résonance), 350 fermée, 800 grande ouverte."""
     t = _temps(duree)
@@ -205,6 +224,16 @@ def _coeur():
     return melanger((0, 1, 0, goutte(150, 82, .12, chute=.045)), (0, .12, 0, frottement(500, .03)), (.13, .7, 0, goutte(135, 78, .12, chute=.04)))
 
 
+def _rebelle():
+    """L'image se dérègle : des éclats de notes descendent et une basse gonfle. À une demi-seconde ses yeux se rallument : un accord mineur, grave et doux, avec une perle de verre dessus."""
+    t = _temps(.56)
+    monte = _onde(RE4 / 4 * 2 ** (t / .56), t, ((1, 1), (2, .5), (3, .28), (4, .12))) * np.sin(np.pi / 2 * np.clip(t / .5, 0, 1)) ** 2 * np.clip((.56 - t) / .06, 0, 1)
+    eclats = [(.04 + .062 * k, .3, .5 * (-1) ** k, bois(note, .022)) for k, note in enumerate((LA5, FA5, RE5, FA5, LA4, RE5, RE4))]
+    t = _temps(1.0)
+    accord = [(.5, force, cote, _onde(note, t, ((1, 1), (2, .34), (3, .14), (4, .05))) * _enveloppe(t, .012, .24)) for note, force, cote in ((RE4 / 2, .8, 0), (LA4 / 2, .45, -.3), (RE4, .4, .3), (FA5 / 2, .34, -.1))]
+    return melanger((0, .5, 0, monte), *eclats, *accord, (.5, .3, .2, cloche(LA5, .3)), (.66, .2, -.3, cloche(RE6, .26)))
+
+
 YEUX = {  # {nom: (force, recette)}
     "oui": (-30, lambda: salle(melanger((0, 1, 0, chante(((0, LA4), (.03, LA4), (.11, RE5)), .23, ((0, 360), (.12, 640)))), (.09, .1, .2, cloche(RE6, .1))))),
     "demande": (-27, lambda: salle(melanger((0, .8, -.1, chante(((0, RE5), (.1, RE5)), .14, ((0, 380), (.14, 480)), .03)), (.19, 1, .1, chante(((0, FA5), (.05, FA5), (.17, LA5)), .3, ((0, 420), (.2, 760)))), (.36, .16, .1, cloche(LA5, .22))))),
@@ -233,6 +262,10 @@ YEUX = {  # {nom: (force, recette)}
     "zip": (-33, lambda: salle(melanger((0, .5, 0, goutte(170, 110, .05)), (0, 1, 0, _coulisse()), (0, .07, 0, frottement(2600, .2, attaque=.09)), (.15, .5, .1, goutte(560, 1250, .035))), .18)),
     "ploc": (-38, lambda: salle(melanger((0, 1, 0, goutte(520, 980, .05)), (.05, .3, .2, goutte(900, 1500, .03))), .26)),
     "boing": (-31, lambda: salle(melanger((0, .7, 0, goutte(220, 120, .1)), (0, 1, 0, _ressort())), .12)),
+    "rebelle": (-30, lambda: salle(_rebelle(), .2, .5)),
+    "repenti": (-30, lambda: salle(melanger((0, .5, .3, bois(RE4, .04)), (.09, .5, -.3, bois(LA4, .04)), (.28, .8, -.2, cloche(RE5, .26)), (.35, .7, .2, cloche(LA5, .28)), (.42, .7, 0, cloche(RE6, .32))), .24, .5)),
+    "habille": (-31, lambda: salle(melanger((0, .7, -.25, chante(((0, LA4), (.1, LA4), (.38, RE5)), .42, ((0, 360), (.36, 820)), .06)), (0, .05, .2, _bruit(int(.46 * CADENCE), 1700, .7, 11) * np.sin(np.pi * np.clip(_temps(.46)[:int(.46 * CADENCE)] / .46, 0, 1)) ** 3),
+                                           (.4, .8, 0, cloche(FA5, .3)), (.46, .75, .3, cloche(LA5, .32)), (.52, .7, -.3, cloche(RE6, .36)), (.62, .3, .25, cloche(FA6, .3)), (.72, .2, -.2, cloche(LA6, .28))), .26, .6)),
     "clin": (-36, lambda: salle(melanger((0, 1, .25, cloche(RE6, .12)), (.05, .5, .35, cloche(LA6, .1))))),
 }
 FENETRES = {
@@ -275,6 +308,7 @@ def _souffles():
 _sons, _boucles, _canaux, _dernier, _allures = {}, [], [], {}, {}
 _verrou, pretes = threading.Lock(), threading.Event()  # pretes : la palette est faite, ou ne se fera pas
 volume = 1.0  # 0 : muette
+_recettes = {}
 gain = 1.0  # ils suivent le volume de sa voix : compté à la fabrication, car un canal ne monte pas plus haut que 1
 _silence = 0.0  # jusqu'à quand se taire
 
@@ -290,10 +324,33 @@ def _en_points(son):
     return pygame.sndarray.make_sound(np.ascontiguousarray(points))
 
 
+def _faire(nom, force, recette):
+    son = recette()
+    if monde == "rebelle" and nom not in ("rebelle", "repenti"):  # ces deux-là racontent déjà le passage
+        son = glitch.bruit(son, CADENCE, nom)
+    return _en_points(finir(son, force) * gain)
+
+
+def habiller(nom):
+    """Passe tous ses bruits dans ce monde (mondes.MONDES), en glitch (« rebelle »), ou les remet comme avant (vide), sans jamais la laisser muette."""
+    global monde
+    if nom == monde:
+        return
+    monde = nom
+    def refaire():
+        with _verrou:
+            try:
+                _sons.update({nom: _faire(nom, *_recettes[nom]) for nom in list(_sons)})
+            except pygame.error as e:  # la sortie audio vient de changer : `preparer` les refera
+                print("Bruits indisponibles :", e, file=sys.stderr)
+    threading.Thread(target=refaire, daemon=True).start()
+
+
 def preparer(recettes, sortie=None):
     """Fabrique ces sons, en une demi-seconde. À relancer si la sortie audio change : les anciens ne valent plus rien."""
-    global CADENCE
+    global CADENCE, _recettes
     with _verrou:
+        _recettes = recettes
         _sons.clear(), _boucles.clear(), _canaux.clear()
         try:
             if not pygame.mixer.get_init():
@@ -301,7 +358,7 @@ def preparer(recettes, sortie=None):
             CADENCE = pygame.mixer.get_init()[0]
             pygame.mixer.set_num_channels(20)
             for nom, (force, recette) in recettes.items():
-                _sons[nom] = _en_points(finir(recette(), force) * gain)
+                _sons[nom] = _faire(nom, force, recette)
             if recettes is FENETRES:
                 _boucles.extend([_en_points(son * 10 ** ((force - ressentie(son)) / 20) * gain) for son, force in _souffles()])
         except Exception as e:  # pas de haut-parleur : elle bouge sans bruit

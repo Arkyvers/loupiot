@@ -16,6 +16,53 @@ SA FENÊTRE
   Au revoir / Ferme-toi          L'éteint
   Redémarre-toi                  Il se ferme et revient tout seul. Aussi dans son menu
   Ses yeux, près de l'heure      Sous la petite flèche : un clic montre sa fenêtre, un clic droit ouvre son menu
+  Ouvre les réglages             Tout au même endroit : micro, voix, bruits, thèmes, comptes. Aussi dans sa fenêtre et son menu
+  Premiers pas                   Cinq choses à essayer, qui se cochent toutes seules
+
+SES THÈMES
+  Change de thème                Dix-huit tenues pour ses yeux et ses fenêtres, à choisir d'un clic
+  Mets le thème Cerisier / Mets un thème bleu / Habille-toi en Lagon      Par son nom, sa couleur ou ce qu'il montre
+  Thème suivant                  Pour les essayer l'un après l'autre
+  Mets le thème métal / Mets les sons 8 bits      Sept mondes changent aussi ses bruits : Arcade, Console, Cinéma, Cosmos, Futur, Métal, Démon
+  Mets le thème Caméléon / Mets le thème Saisons      Ceux-là changent tout seuls, avec l'heure ou l'année
+
+SES CURSEURS
+  Montre tes curseurs            Ils sortent de ses yeux, font un tour à l'écran et rentrent. Rien n'est cliqué
+  Clique sur Enregistrer         Dans la fenêtre devant toi, par son nom, même mal entendu. Il demande avant d'envoyer, de payer ou de supprimer
+  Coche le lait, le café et le riz      Trois cases, trois curseurs en même temps
+  Montre les numéros             Une pastille sur chaque chose qui se clique. Dis ensuite « le 12 »
+  Écris bonjour ici              Là où est ton curseur de texte. « Écris Léa dans le champ Prénom » marche aussi
+  Cherche des écouteurs sur cette page      Il remplit la recherche du site et la lance
+  Ouvre le deuxième résultat     Ou « la première vidéo », « le dernier lien »
+  Descends / Remonte / Va tout en bas
+  Page précédente / Recharge la page / Nouvel onglet      Dans ton navigateur
+  Passe la pub / Mets les sous-titres / Mets la vidéo en plein écran
+  Jamais pendant un jeu          Ni dans une banque, un gestionnaire de mots de passe ou une console
+
+IL CHERCHE PENDANT QUE TU FAIS AUTRE CHOSE
+  Trouve-moi le meilleur prix de Hades      Les jeux PC, dans une trentaine de boutiques, avec les liens. Les prix sont en dollars, donnés par CheapShark
+  Renseigne-toi sur les serres et préviens-moi      Un résumé de Wikipédia, avec ses pages
+  Pour le reste                  Il ouvre deux comparateurs : les boutiques interdisent qu'un programme lise leurs prix
+
+MODE REBELLE
+  Mode rebelle                   Réservé aux adultes. Un autre cerveau, qui ne refuse presque rien et parle franchement. Il ne fait que parler. À télécharger la première fois, 6,7 Go, avec une carte graphique de 8 Go
+  Mode normal                    Pour en sortir
+  Change d'effet / Mets l'effet Abysse      Ce qui entoure sa voix : Néon, Abysse, Spectre ou Machine
+  Montre ton cerveau             Ses vrais neurones, qui s'allument pendant qu'il te répond
+  Supprime le mode rebelle       Efface son cerveau du disque
+
+TES PARTIES
+  « Note que je dois finir la quête du dragon »      Pendant une partie. Il te le rappelle au prochain lancement de ce jeu
+  Où j'en étais ?                Ce qui est noté pour ce jeu, ou pour le dernier
+  « J'ai fini la quête du dragon »      Il l'enlève
+  Vide mon carnet de jeu
+
+PLUSIEURS CHOSES À LA FOIS
+  Ouvre YouTube et cherche des recettes de crêpes      Il cherche là-bas, en une fois. Marche aussi avec Amazon, Steam, Netflix, Twitch, AlloCiné, Marmiton…
+  Ouvre Spotify, mets du rap et baisse le son à 20      Il fait tout, puis répond une seule fois
+  Ouvre Discord et mets-le à droite
+  « Quand je dis ambiance jeu, tu mets les lumières en rouge et le son à 30 »      Ta phrase à toi, pour tout faire d'un mot
+  Un message garde sa fin        « Écris à Léa que j'arrive et que je prends du pain » reste un seul message
 
 TES FENÊTRES
   Mets Discord sur l'autre écran            Ou « sur le deuxième écran », « sur l'écran de gauche ». Fermé, il s'ouvre au bon endroit
@@ -41,6 +88,7 @@ SA VOIX
   Son ton                        Il suit la conversation : content pour toi, efficace si tu as un souci, doux le soir
 
 SES MOUVEMENTS ET SES BRUITS
+  Danse / Arrête de danser       Ses yeux suivent ta musique, dès qu'elle a un rythme. Jamais pendant un appel
   Coupe tes bruits / Remets tes bruits      Aussi dans son menu, près de l'heure. Sa voix coupée les coupe aussi, un appel les rend deux fois plus doux
   Tire une carte ou sa fenêtre   Elle ondule derrière la souris. Lancée, elle glisse et s'arrête au bord de l'écran
 
@@ -57,7 +105,7 @@ RAPPELS ET RÉVEIL
 
 TES PAPIERS ET TES DROITS
   « J'ai un courrier de l'assurance à renvoyer avant le 8 janvier »      Il note la démarche et te la rappelle
-  « C'est bon pour l'assurance » Il la ferme
+  « C'est bon pour l'assurance »      Il la ferme
   Mes démarches                  Tout ce qui est en cours
   « Quel est le délai pour contester une amende ? »      Les phrases exactes de service-public.gouv.fr
   « Guide-moi pour récupérer ma caution »      La fiche officielle
@@ -108,7 +156,8 @@ TON PC
   Éteins le PC dans 30 minutes   Il demande avant. « Annule l'extinction » l'arrête
   Mon PC rame / Tableau de bord      Processeur, mémoire, disques, et ce qui prend de la place
   Nettoie le PC                  Les fichiers temporaires de plus d'une semaine. Il demande avant
-  Libère la carte graphique      Il le fait déjà quand tu lances un jeu, même en fenêtré
+  Libère la carte graphique      Enlève tous les cerveaux. Quand tu joues, le sien part déjà seul
+  Reprends la carte graphique    Le contraire. « Reviens normal » marche aussi, juste après
 
 ÉCRIRE À QUELQU'UN
   « Écris à Léo que j'arrive »      Sur Discord. Il vérifie la conversation, demande ton accord, puis envoie
@@ -162,6 +211,8 @@ TON TÉLÉPHONE
   Branche mon téléphone          Un guide pas à pas, avec ton propre compte Tailscale, gratuit pour un usage personnel. Android : à l'essai
   Écris-lui, ou touche le micro  Tiens-le pour parler, ou touche-le et laisse le silence finir ta phrase. Il répond alors sur ton téléphone
   Le bouton +                    Photographier un courrier, voir l'écran du PC et cliquer dedans, sa voix, son micro
+  Le bouton +, « Me prévenir »      Ses rappels arrivent même quand l'application est fermée. Apple ne reçoit qu'un signal vide : le texte reste sur ton PC
+  Ne me préviens plus sur mon téléphone      Pour les couper
   Tire ses yeux vers le bas      Pour l'accueil. Repousse-les pour revenir à la conversation
   Mes comptes, « Mon téléphone »      Pour le débrancher : plus aucun téléphone n'entre
 

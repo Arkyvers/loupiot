@@ -71,6 +71,37 @@ Dis son nom, puis parle-lui. Il s'appelle Loupiot, ou comme tu veux. Pour voir t
 
 <img src="images/etapes.png" alt="Une carte d'étapes à cocher" width="400"> <img src="images/comparatif.png" alt="Une carte qui compare deux choix" width="430">
 
+## Ses curseurs
+
+<img src="images/curseurs.gif" alt="Trois petits curseurs avec des yeux sortent de Loupiot, cochent trois cases en même temps, puis rangent deux fenêtres" width="640">
+
+Il clique et il écrit à ta place, avec jusqu'à trois curseurs à la fois. Dis **« montre tes curseurs »** pour les voir sortir, sans rien toucher.
+
+- **« Clique sur Enregistrer »**, « coche le lait, le café et le riz », « écris Léa dans le champ Prénom », « ouvre le deuxième résultat », « descends », « passe la pub ».
+- **« Montre les numéros »** pose une pastille sur tout ce qui se clique. Dis ensuite « le 12 ».
+- **Plusieurs choses à la fois :** « Ouvre Spotify, mets du rap et baisse le son à 20. » « Ouvre YouTube et cherche des recettes de crêpes. »
+- Il demande avant d'envoyer, de payer ou de supprimer. Il n'agit jamais dans une banque, un gestionnaire de mots de passe, une console ou un jeu.
+
+(Les fenêtres de cette animation sont dessinées pour l'exemple.)
+
+## Ses thèmes
+
+<img src="images/themes.png" alt="La galerie des dix-huit thèmes : Minuit, Lagon, Cerisier, Laser, Arcade, Métal, Démon…" width="560">
+
+Dix-huit tenues pour ses yeux, ses fenêtres et ton téléphone. Sept changent aussi ses bruits : Arcade, Console, Cinéma, Cosmos, Futur, Métal et Démon. Dis **« change de thème »**, ou « mets le thème Cerisier ».
+
+Il danse aussi quand tu mets de la musique. « Arrête de danser » le calme.
+
+<img src="images/reglages.png" alt="La page Réglages : des interrupteurs, et une page pour chaque chose" width="400">
+
+Tout se règle au même endroit : **« ouvre les réglages »**. Et « premiers pas » te fait faire le tour.
+
+## Il cherche pendant que tu fais autre chose
+
+- **« Trouve-moi le meilleur prix de Hades et préviens-moi. »** Il compare les boutiques de jeux PC avec [CheapShark](https://www.cheapshark.com) : les prix sont en dollars, avec leurs liens. Pour autre chose qu'un jeu, il ouvre deux comparateurs.
+- **« Renseigne-toi sur les volcans. »** Il lit Wikipédia et te résume.
+- **Ton carnet de jeu :** « note que je dois finir la quête du dragon ». Il te le rappelle la prochaine fois que tu lances ce jeu.
+
 ## Sur ton téléphone
 
 <img src="images/telephone.png" alt="Loupiot sur un iPhone : l'accueil, la conversation, l'écoute et la Dynamic Island" width="860">
@@ -82,8 +113,9 @@ Dis **« branche mon téléphone »** : un guide t'accompagne, étape par étape
 <img src="images/guide-telephone.png" alt="Le guide de branchement, en quatre étapes" width="860">
 
 - Le lien passe par [Tailscale](https://tailscale.com), un réseau privé et chiffré, avec **ton propre compte**, [gratuit pour un usage personnel](https://tailscale.com/pricing). Seuls les téléphones de ce compte peuvent entrer. Rien n'est ouvert tant que tu ne l'as pas demandé.
+- **« Me prévenir »**, sous le bouton +, t'envoie ses rappels même quand l'application est fermée. Le service de ton téléphone (Apple, Google ou Mozilla) ne reçoit qu'un signal vide : le texte reste sur ton PC.
 - Son micro est facultatif : ton téléphone l'exige sur une adresse chiffrée. Le guide te fait activer HTTPS chez Tailscale, ce qui rend publics le nom de ton PC et celui de ton réseau Tailscale, rien d'autre. Ta voix est comprise par ton PC.
-- **Essayé pour de vrai :** iPhone 13 Pro. **À l'essai :** les autres iPhone, la Dynamic Island et Android.
+- **Essayé pour de vrai :** iPhone 13 Pro. **À l'essai :** les autres iPhone, la Dynamic Island, Android et les notifications.
 
 ## Couper son micro
 
@@ -128,11 +160,25 @@ Au départ, **rien n'est branché**. Dis « mes comptes », ou clique sur « Com
 
 <img src="images/marques.png" alt="Le choix de sa marque de lumières" width="400">
 
+## Mode rebelle, réservé aux adultes
+
+<img src="images/rebelle.png" alt="La fenêtre qui demande si tu as dix-huit ans ou plus avant d'ouvrir le mode rebelle" width="380">
+
+Facultatif, et fermé tant que tu ne l'ouvres pas d'un clic. Un autre cerveau répond alors à la place du sien : il ne refuse presque rien et il parle franchement, avec sa voix et sa tenue à lui.
+
+- **Ses réponses ne sont ni filtrées, ni vérifiées.** Elles peuvent être fausses, choquantes, ou dangereuses à suivre. Garde ton jugement.
+- **Il ne fait que parler.** Il ne clique pas, n'envoie rien et n'ouvre rien. Tes ordres de tous les jours restent au cerveau normal.
+- **Tout se pense sur ton PC.** Il lui faut une carte NVIDIA de 8 Go, et 6,7 Go à télécharger la première fois.
+- Si quelqu'un parle de mourir ou d'un danger, le numéro d'urgence passe avant, dans tous les modes.
+- « Mode normal » pour en sortir, « supprime le mode rebelle » pour l'effacer.
+
+**« Montre ton cerveau »** ouvre une page où ses neurones s'allument pendant qu'il te répond, dans les deux modes.
+
 ## Ta vie privée
 
 - **Restent sur ton PC :** ta voix, tes phrases, ta mémoire, tes fichiers, ton écran et le contenu de tes mails.
 - **Si tu branches le secours en ligne**, et seulement quand la carte graphique est prise : ta demande, ton prénom et vos trois derniers échanges en ligne vont chez Cloudflare, qui [dit ne pas les garder ni s'en servir pour l'entraînement](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
-- **Passent par Internet :** la météo (la position approchée de ta ville, chez Open-Meteo, qui garde ses journaux techniques 90 jours), les mots que tu lui fais chercher, les images, les nouvelles, les fiches de service-public.gouv.fr, les comptes que tu branches, tes lumières et la recherche de mises à jour.
+- **Passent par Internet :** la météo (la position approchée de ta ville, chez Open-Meteo, qui garde ses journaux techniques 90 jours), les mots que tu lui fais chercher (chez CheapShark, Wikipédia ou le site que tu nommes), les images, les nouvelles, les fiches de service-public.gouv.fr, les comptes que tu branches, tes lumières et la recherche de mises à jour.
 - **« Mode privé »** coupe tout cela.
 - **Il demande** avant d'envoyer un message, d'effacer un souvenir ou d'éteindre le PC.
 - **Ton téléphone :** la conversation et l'image de ton écran passent chiffrées, de ton PC à ton téléphone. La photo d'un courrier est effacée dès qu'elle est lue. « Mes comptes », puis « Débrancher », ferme la porte.
@@ -165,6 +211,8 @@ Logiciel libre, sous licence [GNU GPL version 3](LICENSE). Tu peux le lire, le m
 - Téléphone : [Tailscale](https://tailscale.com), à installer à part
 - Samsung, Philips Hue et WiZ : d'après [samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api), [aiohue](https://github.com/home-assistant-libs/aiohue) et [pywizlight](https://github.com/sbidy/pywizlight)
 - Droits et démarches : [Service Public](https://www.service-public.gouv.fr) / DILA ([Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/))
+- Mode rebelle, téléchargé à part : [Qwen 3.5](https://huggingface.co/Qwen), retravaillé et publié chez Hugging Face par darrellbest (Apache 2.0)
+- Prix des jeux : [CheapShark](https://www.cheapshark.com). Résumés : [Wikipédia](https://fr.wikipedia.org) (CC BY-SA)
 - Images : [Openverse](https://openverse.org), avec l'auteur et la licence de chacune
 - Météo : [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), lieux [GeoNames](https://www.geonames.org)
 

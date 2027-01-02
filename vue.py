@@ -45,7 +45,7 @@ def _image():
 
 def encore():
     """L'écran d'aujourd'hui quand on vient d'en parler, sinon None : « et les miennes ? » se comprend alors sans redemander de regarder."""
-    return _image() if time.monotonic() - _dernier < 120 else None
+    return _image() if time.monotonic() - _dernier < 120 and cerveau.peut_voir() else None  # en jeu, avec l'image, la question ne pourrait aller ni au PC, ni au secours en ligne
 
 
 def regarder(question):

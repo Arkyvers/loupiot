@@ -1,6 +1,8 @@
 """Qui pense : le modèle de ce PC, gratuit et sans compte. Claude seulement si l'utilisateur l'a choisi avec son propre abonnement."""
+import difflib
 import html
 import json
+import math
 import os
 import re
 import subprocess
@@ -9,13 +11,16 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import lru_cache
 from urllib.parse import quote
 
 import pywintypes
 import win32cred
 
+import calcul
 import colibri
 import dates
+import direct
 import jugement
 import memoire
 import profil
@@ -24,7 +29,9 @@ from Workspace.assistant_local import normaliser
 
 COFFRE = "Loupiot/nvidia"  # une clé rangée par une ancienne version : « oublie ma clé » l'efface
 GARDE = "20m"
+PLACE = 6500  # Mo sur la carte graphique, pour lui et une image
 LOCAUX = ("qwen3.5:9b", "qwen3.5:4b")  # le premier installé sert
+REBELLE = "hf.co/darrellbest/Qwen3.5-9B-Heretic-GGUF:Q4_K_M"  # le même Qwen, qui ne refuse presque plus rien (Apache 2.0) ; son adresse publique garde le nom que lui a donné son auteur
 OLLAMA = "http://127.0.0.1:11434/api/"
 
 _texte, _entier, _oui = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
@@ -51,10 +58,14 @@ Rappels, plus importants que tout le reste :
 - Quand il te parle de lui, sois bref et vrai, comme un ami : ‹exemples›. Garde ce ton, invente tes mots, et ne dis pas son prénom à chaque fois. Jamais « je suis là pour t'aider » : c'est une phrase de machine."""
 # Ces ordres sont reconnus dans le code (ordres.py) : les lui proposer aussi ne fait que l'embrouiller.
 CONSIGNE_EN_LIGNE = re.sub(r"(?m)^- (?:reveil|pc|affichage) .*\n", "", jugement.CONSIGNE)  # avec piloter : d'autres mains que le modèle local s'en chargent
+# Qui il est et comment on l'écoute, rien de plus : ses idées et son ton sont les siens (un ton imposé le faisait plaisanter d'une vraie panne, 01/01/2027).
+CONSIGNE_REBELLE = """Tu t'appelles JARVIS et tu parles avec Untel, de vive voix, en français. Tu le tutoies. Réponds à sa question, à ta façon, en une à trois phrases courtes qui s'écoutent bien, ou un peu plus s'il demande comment faire ou veut des détails. Ni liste, ni emoji."""
+# Les réglages conseillés par les créateurs de son moteur (fiche de Qwen3.5-9B), sauf deux, changés d'après la page « Son cerveau » le 01/01/2027. Leur `presence_penalty` de 1,5 l'empêchait de redire « je » ou « de » : il prenait un mot à 4 % quand le bon était à 74 %, jusqu'à dire une chose fausse. Et `min_p` écarte les mots presque impossibles. Sur quatre questions : 31 choix à moins de 12 % avant, 13 après.
+REGLAGES_REBELLE = dict(temperature=.7, top_p=.8, top_k=20, min_p=.1, presence_penalty=0.0, repeat_penalty=1.0)
 CONSIGNE_LOCALE = re.sub(r"(?m)^- (?:reveil|pc|piloter|affichage) .*\n", "", jugement.CONSIGNE)
 TROP_RISQUE = {"piloter"}  # le modèle local se trompe trop pour cliquer à la place de l'utilisateur
-PROMESSE = re.compile(r"\bj(?:e |')(?:vais )?(?:te |t'|le |la |les |l'|m'en |lui )?(?:lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
-                      r"|rappelle (?!que|qu')|reveille|envoie|envoye|ecris|montre|affiche|supprime|efface|oublie|verifie|regarde|apporte|occupe|cale|ajoute|enregistre|previens|prepare|telecharge|joue|redemarre|ferme|augment|diminu|regle|appelle|appeler|command|reserv|achet|telephon|contact)\w*"
+PROMESSE = re.compile(r"\bj(?:e |')(?:vais )?(?:(?:te|le|la|les|lui|leur|en|m'en) |t'|l')*(?:m'occup|lance|ouvr|cherch|recherch|prends (?:la|une) (?:capture|photo)|prendre (?:la|une) (?:capture|photo)|baisse|monte|mets|mettre|coupe|allume|etein|note|garde (?:ca|cela|en|dans|le|la)|programme|rappellerai"
+                      r"|rappelle (?!que|qu')|reveille|envoie|envoye|ecris|ecrir|transmet|prevenir|publi|montre|affiche|supprime|efface|oublie|verifie|regarde|apporte|occupe|cale|ajoute|enregistre|previens|prepare|telecharge|joue|redemarre|ferme|augment|diminu|regle|appelle|appeler|command|reserv|achet|telephon|contact)\w*"
                       r"|\bon (?:redemarre|lance|ouvre|cherche|verifie|note)\b|\bc'est (?:bien |deja )?(?:note|fait|parti|enregistre|lance|envoye|efface|supprime|programme)\b|\bj'ai (?:bien )?(?:note|oublie|efface|lance|ouvert|envoye|supprime|programme|enregistre|ajoute|verifie)\b")
 CONSTAT = re.compile(r"(?:il|elle|on|ca|c'est|c'etait|j'ai|j'en|je (?:suis|me|n'|ne|dois|crois|pense)|mon|ma|mes|y a|tout le monde)\b")  # il raconte, il ne demande rien
 # Une échéance n'existe que si on en a parlé : le petit modèle en invente une pour chaque démarche.
@@ -90,15 +101,74 @@ def fournisseur():
 
 def garde():
     """Combien de temps Qwen reste chargé après une réponse. Pendant un jeu, pas du tout : la carte lui revient aussitôt."""
-    return 0 if secours.initiative.presence()[1] else GARDE
+    return 0 if secours.initiative.carte_prise() else GARDE
+
+
+def peut_voir():
+    """Vrai si le modèle de ce PC, le seul qui ait le droit de voir l'écran, peut répondre maintenant : hors jeu, ou s'il a sa place sur la carte à côté du jeu."""
+    return not secours.initiative.carte_prise() or colibri.carte_libre() >= PLACE
+
+
+def _installes():
+    with urllib.request.urlopen(OLLAMA + "tags", timeout=3) as reponse:
+        return {m["name"] for m in json.load(reponse)["models"]}
+
+
+def rebelle_installe():
+    try:
+        return REBELLE in _installes()
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def rebelle_ouvert():
+    """Vrai s'il peut servir ici : chez Untel, ou chez quelqu'un qui a cliqué qu'il a dix-huit ans (jarvis_vocal.ouvrir_le_mode_rebelle)."""
+    return memoire.perso() or memoire.reglage("rebelle_accepte") == "oui"
+
+
+def tirer(modele):
+    """Ce que dit Ollama pendant qu'il télécharge un cerveau, ligne après ligne. Coupé, il reprend où il en était."""
+    requete = urllib.request.Request(OLLAMA + "pull", json.dumps({"model": modele}).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(requete, timeout=300) as lignes:
+        for ligne in lignes:
+            yield json.loads(ligne)
+
+
+def telecharger_rebelle(avance):
+    for etat in tirer(REBELLE):
+        if etat.get("error"):
+            raise RuntimeError(str(etat["error"])[:200])
+        if etat.get("total"):
+            avance(etat.get("completed", 0), etat["total"])
+    if not rebelle_installe():
+        raise RuntimeError("il n'est pas arrivé en entier")
+
+
+def supprimer_rebelle():
+    requete = urllib.request.Request(OLLAMA + "delete", json.dumps({"model": REBELLE}).encode(), {"Content-Type": "application/json"}, method="DELETE")
+    urllib.request.urlopen(requete, timeout=30).close()
+
+
+@lru_cache(1)
+def memoire_graphique():
+    """En Mo ; 0 sans carte NVIDIA."""
+    try:
+        sortie = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return max(int(ligne) for ligne in sortie.split())
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+def rebelle():
+    """Vrai si le mode rebelle répond maintenant : ouvert, choisi, et hors jeu."""
+    return rebelle_ouvert() and memoire.reglage("rebelle") == "oui" and not secours.initiative.carte_prise()
 
 
 def modele_local():
     """Le modèle installé sur ce PC, ou None. Il lit aussi les images. Colibrì quand il a la carte ; il ne la prend de lui-même que s'il est choisi, jamais pendant un jeu."""
-    if colibri.pret() or (colibri.en_route() or colibri.choisi() and not secours.initiative.presence()[1]) and colibri.demarrer(_rendre_la_carte):
+    if colibri.pret() or (colibri.en_route() or colibri.choisi() and not secours.initiative.carte_prise()) and colibri.demarrer(_rendre_la_carte):
         return colibri.NOM
-    with urllib.request.urlopen(OLLAMA + "tags", timeout=3) as reponse:
-        presents = {m["name"] for m in json.load(reponse)["models"]}
+    presents = _installes()
     return next((m for m in LOCAUX if m in presents), None)
 
 
@@ -110,23 +180,58 @@ def deja_dit():
     """La phrase de cette réponse qui s'entend déjà, ou None. jarvis_vocal le sait."""
 
 
-def demander_ollama(service, corps, delai, arret=None):
-    """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois. Avec `arret`, il répond mot à mot et s'interrompt dès que `arret()` est vrai."""
+voir = None  # jarvis_vocal y met de quoi montrer ce qui se passe, seulement quand la page « Son cerveau » est ouverte
+
+
+def _montrer(quoi, **faits):
+    if voir:
+        try:
+            voir({"quoi": quoi, **faits})
+        except Exception as e:  # une page qui se ferme ne doit jamais l'empêcher de répondre
+            print("Son cerveau :", type(e).__name__, e)
+
+
+def _debut(corps):
+    """Quel cerveau répond, et la question qu'il lit."""
+    lue = next((m["content"] for m in reversed(corps["messages"]) if m["role"] == "user"), "")  # après elle peuvent venir ses propres calculs
+    question = re.search(r"te dit maintenant : « (.+) »", lue, re.S)
+    _montrer("debut", modele=corps["model"], question=question[1] if question else lue)
+
+
+def _pourcent(log):
+    return round(100 * math.exp(min(0.0, log)))
+
+
+def demander_ollama(service, corps, delai, arret=None, suivre=None, tout_bas=False):
+    """Une demande au modèle de ce PC. S'il a été fermé, on le relance une fois. Avec `arret`, il répond mot à mot et s'interrompt dès que `arret()` est vrai. `tout_bas` : ce qu'il écrit prépare sa réponse, et ne se dit ni ne se montre."""
     if corps.get("model") == colibri.NOM:
         return colibri.demander(corps, delai, arret)
+    if regarde := bool(voir and arret and service == "chat" and not tout_bas):  # le moteur dit alors, pour chaque morceau de mot, s'il en était sûr et entre quoi il hésitait
+        corps = {**corps, "logprobs": True, "top_logprobs": 4}
+        _debut(corps)
+    corps = {"keep_alive": garde(), **corps}  # sans cela Ollama décide, et un réglage de Windows peut lui dire « pour toujours »
     requete = urllib.request.Request(OLLAMA + service, json.dumps(corps).encode(), {"Content-Type": "application/json"})
     for essai in range(2):
         try:
             with urllib.request.urlopen(requete, timeout=delai) as reponse:
                 if not arret:
                     return json.load(reponse)
-                texte = ""
+                texte, pensee = "", ""
                 for ligne in reponse:
                     if arret():
+                        if not tout_bas:
+                            _montrer("coupe")
                         raise RuntimeError("abandonné")  # fermer la connexion libère aussitôt le modèle
-                    texte += json.loads(ligne).get("message", {}).get("content", "")
-                    a_la_volee(texte)
-                return {"message": {"content": texte}}
+                    recu = json.loads(ligne)
+                    texte += recu.get("message", {}).get("content", "")
+                    pensee += recu.get("message", {}).get("thinking") or ""
+                    if regarde and recu.get("logprobs"):
+                        _montrer("mots", mots=[[m["token"], _pourcent(m["logprob"]), [[a["token"], _pourcent(a["logprob"])] for a in m.get("top_logprobs", [])]] for m in recu["logprobs"]])
+                    if regarde and recu.get("done"):
+                        _montrer("fin")
+                    if not tout_bas:
+                        (suivre or a_la_volee)(texte)
+                return {"message": {"content": texte, **({"thinking": pensee} if pensee else {})}}
         except urllib.error.URLError as e:
             if essai or not isinstance(e.reason, ConnectionRefusedError) or not relancer():
                 raise
@@ -149,7 +254,7 @@ def relancer(attente=20):
 
 def colibri_possible():
     """Vrai si Colibrì peut prendre la suite maintenant : hors jeu, et avec assez de place une fois Qwen parti."""
-    if not colibri.disponible() or secours.initiative.presence()[1]:
+    if not colibri.disponible() or secours.initiative.carte_prise():
         return False
     try:
         rendus = sum(_charges().values())
@@ -180,7 +285,9 @@ def repond():
 def preparer_local():
     """Charge le modèle avant la première question : à froid, il met une dizaine de secondes."""
     try:
-        if modele_local() == colibri.NOM:
+        if rebelle():
+            demander_ollama("generate", {"model": REBELLE, "keep_alive": GARDE, "options": {"num_ctx": 8192}}, 60)
+        elif modele_local() == colibri.NOM:
             local(_consigne_du_pc(), "Bonjour.", longueur=1)  # il retient la consigne : la première réponse gagne trois secondes
         else:
             demander_ollama("generate", {"model": modele_local(), "keep_alive": GARDE, "options": {"num_ctx": 8192}}, 60)
@@ -200,6 +307,48 @@ def liberer():
     _rendre_la_carte()
 
 
+def vider_la_carte():
+    """À sa demande : son cerveau, et ceux que ses autres programmes ont laissés dans Ollama, parfois pour toujours. ({parti: Mo récupérés}, {encore là: Mo}), vérifié, pour ne pas dire « c'est fait » pour rien. OSError si Ollama ne répond pas."""
+    avant = {colibri.NOM: 0} if colibri.pret() else {}
+    colibri.arreter()
+    try:
+        charges = _charges(tous=True)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ConnectionRefusedError):
+            raise
+        charges = {}  # Ollama est fermé : il ne garde rien
+    avant.update(charges)
+    for modele in charges:
+        try:
+            demander_ollama("generate", {"model": modele, "keep_alive": 0}, 5)
+        except OSError:
+            pass  # la suite regarde ce qui est vraiment parti
+    for _ in range(12):  # moins d'une seconde, sauf s'il finit une réponse
+        if not charges:
+            break
+        time.sleep(.3)
+        charges = _charges(tous=True)
+    return {modele: mo for modele, mo in avant.items() if modele not in charges}, charges
+
+
+def sur_la_carte():
+    """Vrai si le cerveau de ce PC est chargé."""
+    try:
+        return colibri.pret() or bool(_charges())
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def recharger():
+    """Reprend la carte sans attendre la prochaine question ; relance Ollama s'il a été fermé. Vrai si le cerveau est bien là."""
+    try:
+        qui_repond()
+    except (OSError, ValueError, KeyError):
+        return False
+    preparer_local()
+    return sur_la_carte()
+
+
 def _rendre_la_carte():
     try:
         for charge in _charges():
@@ -208,21 +357,21 @@ def _rendre_la_carte():
         pass
 
 
-def _charges():
-    """{modèle chargé: Mo qu'il occupe sur la carte}"""
+def _charges(tous=False):
+    """{modèle chargé: Mo qu'il occupe sur la carte}. `tous` : aussi ceux de ses autres programmes."""
     with urllib.request.urlopen(OLLAMA + "ps", timeout=3) as reponse:
-        return {m["name"]: m.get("size_vram", 0) // 2**20 for m in json.load(reponse)["models"] if m["name"] in LOCAUX}
+        return {m["name"]: m.get("size_vram", 0) // 2**20 for m in json.load(reponse)["models"] if tous or m["name"] in (*LOCAUX, REBELLE)}
 
 
-def local(consigne, texte, forme=None, delai=40, longueur=700, image=None, arret=None):
+def local(consigne, texte, forme=None, delai=40, longueur=700, image=None, arret=None, modele=None, fil=(), suite=(), suivre=None, tout_bas=False, **reglages):
     """Le modèle de ce PC. Il reste prêt vingt minutes, et laisse la carte graphique dès qu'un jeu passe en plein écran."""
     try:
-        modele = qui_repond()
+        modele = modele or qui_repond()
         if not modele:
             raise RuntimeError("Aucun modèle local installé")
-        corps = {"model": modele, "stream": bool(arret), "think": False, "keep_alive": garde(), "options": {"num_ctx": 8192, "num_predict": longueur, "temperature": .2},
-                 "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte), **({"images": [image]} if image else {})}], **({"format": forme} if forme else {})}
-        return demander_ollama("chat", corps, delai, arret)["message"]["content"]
+        corps = {"model": modele, "stream": bool(arret), "think": False, "keep_alive": garde(), "options": {cle: valeur for cle, valeur in {"num_ctx": 8192, "num_predict": longueur, "temperature": .2, **reglages}.items() if valeur is not None},
+                 "messages": [{"role": "system", "content": profil.personnaliser(consigne)}, *fil, {"role": "user", "content": profil.personnaliser(texte), **({"images": [image]} if image else {})}, *suite], **({"format": forme} if forme else {})}
+        return demander_ollama("chat", corps, delai, arret, **({"suivre": suivre} if suivre else {}), **({"tout_bas": True} if tout_bas else {}))["message"]["content"]
     except (OSError, ValueError, KeyError) as e:
         raise RuntimeError(f"Modèle local indisponible ({type(e).__name__})") from None
 
@@ -343,8 +492,154 @@ def gardera(phrase, ordre):
     return not (parle_d_un_droit(ordre) or _promet(phrase) or FAIT.search(dit) or METEO_INVENTEE.search(dit)) and _sans_promesse(phrase) == phrase
 
 
+# « Tu veux que je… ? », tout à la fin, est retiré de certaines réponses. « Bien sûr » tout seul s'engage : si rien ne suit, elle aurait promis pour rien.
+PROPOSE = re.compile(r"(?:tu veux|veux[ -]tu|tu preferes|on (?:lance|regarde|passe|fait))\b")
+D_ACCORD = re.compile(r"(?:\b(?:oui|ouais|ok|okay|d'accord|bien (?:sur|entendu)|evidemment|certainement|absolument|volontiers|avec plaisir|(?:pas de|aucun) (?:soucis?|probleme)|ca marche|tout de suite|compris|entendu|parfait|super|tres bien|laisse[ -]moi faire|compte sur moi|(?:ne )?t'inquiete(?: pas)?|allez)\b[\s,.!…]*)+")
+MOI = re.compile(r"\b(?:je|on)\b|\bj'|\bc'est\b")
+
+
+def sur_jusqu_a(texte, ordre, ecrite=False):
+    """Jusqu'où cette réponse, encore en train de s'écrire, sortira telle quelle de `sur_place` : cela peut déjà se dire. D'abord des phrases entières, puis un groupe de mots de celle qui s'écrit, s'il tient debout quoi qu'il arrive derrière."""
+    place, toutes = 0, direct.phrases(texte)
+    for rang, (debut, fin, _) in enumerate(toutes):
+        dit = normaliser(texte[debut:fin])
+        if _redite(dit, entiere=rang < len(toutes) - 1 or ecrite):
+            break
+        if PROPOSE.match(dit) or D_ACCORD.fullmatch(dit):
+            break
+        if rang < len(toutes) - 1 or ecrite:
+            if not gardera(texte[debut:fin], ordre):
+                break
+            place = fin
+            continue
+        for bout, _, suite in direct.souffles(texte, debut, fin):
+            groupe = texte[debut:bout]
+            if not gardera(groupe, ordre) or not gardera(f"{groupe}, {' '.join(suite)}", ordre) or MOI.search(normaliser(" ".join(suite))) and _sans_promesse(f"{groupe}, je lance ça.") != f"{groupe}.":
+                break
+            if not D_ACCORD.fullmatch(normaliser(groupe)):
+                place = bout
+    return place
+
+
+# Ce qui demande vraiment des mains, Internet ou ses affaires : le mode rebelle le laisse au cerveau habituel, qui sait le faire et demande son accord. « Montre-moi », « trouve » ou « cherche » n'en font pas partie : le cerveau normal refusait à la place de Rebelle (01/01/2027).
+ACTE = re.compile(r"(?:^(?:(?:tu )?(?:peux|pourrais|veux)[ -]?(?:tu)? |est[ -]ce que tu peux )(?:me |m'|lui |le |la |les )?|^(?:stp |vas[ -]y )?)(?:envoi|envoy|ecri[st] (?:a |lui|un (?:message|mail))|dis a |previen|rappel|reveil|ajout|not(?:e|er)\b|retien|retenir|oubli|ouvr|lanc|ferm|met(?:s|tre)?\b|allum|etein|coup(?:e|er)\b|baiss|mont(?:e|er)\b|chang|supprim|effac|annul|programm|enregistr|joue|appell)"
+                  r"|\bmeteo\b|\bquel temps\b|\bmes (?:mails|messages|rendez[ -]vous|taches|demarches|rappels)\b|\bmon (?:agenda|ecran)\b|\bsur (?:internet|le web|google)\b")
+
+
+# --- Le mode rebelle : Rebelle, et rien d'autre
+
+_dites = None  # ses phrases récentes, le temps d'une de ses réponses
+
+
+def _mots(phrase):
+    return re.findall(r"\w+", normaliser(phrase))
+
+
+def _redite(phrase, entiere=True):
+    """Vrai s'il redit mot pour mot une phrase récente. À moitié écrite, elle peut encore s'en écarter : tant qu'elle la suit, rien ne se prononce."""
+    mots = _mots(phrase)
+    if not entiere:
+        return any(dite[:len(mots)] == mots for dite in _dites or ())
+    pareil = [difflib.SequenceMatcher(None, mots, dite, False) for dite in _dites or ()] if len(mots) > 3 else ()
+    return any(p.ratio() > .72 or p.find_longest_match().size > 5 for p in pareil)
+
+
+SUR_LUI = re.compile(r"\b(?:de|sur) moi\b|\bsouvien|\bmes (?:gouts|habitudes|souvenirs|projets)\b|\btu me connais")
+
+
+QUAND = re.compile(r"\b(?:heures?|jours?|journee|dates?|aujourd|demain|hier|soir|soiree|matin|matinee|midi|minuit|nuit|semaines?|week|mois|annees?|quand|maintenant|bientot|saison|noel|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b")
+# Il choisit les opérations, le PC les fait (calcul.py), et il répond comme il veut. De tête, il se trompait une fois sur deux, jusqu'à dix fois trop peu (02/01/2027).
+CONSIGNE_CALCUL = """Tu ne réponds pas encore à Untel : tu prépares les calculs de sa dernière question, et un calculateur les fera. idee : en une ou deux phrases, ce que représente chaque nombre, la formule exacte et les conversions. operations : dans l'ordre, « nom = opération », avec des nombres seulement, déjà convertis ; le nom dit l'unité, et se réutilise dans la suite. Exemple : ["kwh_mois = 450 / 1000 * 4 * 30", "cout_euros = kwh_mois * 0,25"]. Repères : 1 Go = 8 000 Mbit, 1 kWh = 3 600 000 J, 1 m³ = 1 000 L, 1 pouce = 2,54 cm. N'écris jamais un résultat toi-même. Aucune opération si la question ne se calcule pas."""
+_OPERATIONS = {"type": "object", "required": ["idee", "operations"], "properties": {"idee": {"type": "string"}, "operations": {"type": "array", "maxItems": 8, "items": {"type": "string"}}}}
+NOMBRE = re.compile(r"\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|quinze|vingt|trente|quarante|cinquante|soixante|cents?|mille|millions?|milliards?|moitie|double|triple)\b")
+SE_COMPTE = re.compile(r"\bcombien\b|\bcalcul|%|\bpour ?cents?\b|\bpourcentages?\b|\b(?:divises?|multiplies?) par\b|\bquel(?:le)?s? (?:\w+ ){0,2}(?:age|vitesse|largeur|longueur|hauteur|surface|superficie|volume|taille|puissance|distance|duree|quantite|prix|cout|total|moyenne|probabilite|chances?|acceleration|difference|temperature|poids|masse)\b")
+
+
+def compter(ordre, fil, arret=None):
+    """Les opérations qu'il choisit pour cette question, et leurs résultats, tels qu'il les relira avant de répondre. Vide si rien ne se calcule."""
+    se_compte = lambda dit: NOMBRE.search(dit) and SE_COMPTE.search(dit)
+    cmd, avant = normaliser(ordre), [normaliser(tour["content"]) for tour in fil if tour["role"] == "user"][-2:]
+    if not (se_compte(cmd) or NOMBRE.search(cmd) and len(cmd.split()) <= 12 and any(map(se_compte, avant))):  # « et si je joue six heures ? »
+        return []
+    duree, operations = calcul.entre(ordre), [directe] if (directe := calcul.directe(ordre)) else []
+    if not duree and not operations:
+        try:
+            operations = json.loads(local(f"{CONSIGNE_CALCUL} On est en {datetime.now():%Y}.", ordre, _OPERATIONS, delai=20, longueur=420, modele=REBELLE, fil=fil[-6:], arret=arret, tout_bas=True, temperature=0))["operations"]
+        except (RuntimeError, ValueError, KeyError, TypeError) as e:
+            if arret and arret():
+                raise  # il vient de reparler : la place est à sa nouvelle question
+            print("Calculs :", type(e).__name__)
+    connus, faits = {}, [duree] if duree else []
+    for ligne in operations:
+        try:
+            faits.append("{} = {}".format(*calcul.calculer(str(ligne), connus)))
+        except ValueError:  # une opération qui ne se lit pas : il se passera d'elle
+            continue
+    return [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "calculer", "arguments": {"operations": operations}}}]}, {"role": "tool", "tool_name": "calculer", "content": "\n".join(faits)}] if faits else []
+
+
+# « Réfléchis bien » : il pense d'abord, avec son propre moteur, une quinzaine de secondes au plus. « En détail » : il a la place d'aller au fond.
+REFLECHIS = re.compile(r"\b(?:reflechi(?:s|r|ssons)|prends? (?:ton|le) temps|pense[- ]y bien|raisonne|etape par etape)\b")
+DETAILLE = re.compile(r"\b(?:details?|detaille|developpe|approfondi\w*|(?:en|plus en) profondeur|explique(?:[- ]moi)? (?:tout|bien|mieux)|dis[- ](?:m'en|moi en) plus|raconte(?:[- ]moi)? tout|creuse|plus longuement|va plus loin)\b")
+AU_FOND = CONSIGNE_REBELLE.replace("Réponds à sa question, à ta façon, en une à trois phrases courtes qui s'écoutent bien, ou un peu plus s'il demande comment faire ou veut des détails.", "Réponds directement à sa question, à ta façon. Il veut des détails : six à dix phrases.")
+PAR_DIX, TIENT = 10, 9000  # sa conversation se relit du début tant qu'elle tient en neuf mille lettres ; ensuite les plus vieilles phrases partent dix par dix : une à une, il faudrait tout relire à chaque question
+
+
+def _fil():
+    """Sa conversation depuis qu'il est là : un vrai dialogue, où il sait qui a dit quoi, et qui sont « ils », « toi » et « moi »."""
+    recents = memoire.derniers_echanges(datetime.now(), 200, heures=6, tout=True)
+    entree = max((k for k, (qui, dit) in enumerate(recents) if qui == "JARVIS" and dit.startswith("Mode rebelle.")), default=-1)
+    recents = recents[entree + 1:]  # ce que disait l'autre cerveau n'est pas de lui
+    debut = 0
+    while sum(min(600, len(dit)) for _, dit in recents[debut:]) > TIENT:
+        debut += PAR_DIX
+    return recents[debut:]
+
+
+def _penser(ordre, fil, suite, arret=None):
+    """Ses réflexions avant de répondre, telles qu'il les relira. Bornées : laissé libre, il peut y passer plus d'une minute."""
+    corps = {"model": REBELLE, "stream": bool(arret), "think": True, "options": {**REGLAGES_REBELLE, "num_ctx": 8192, "num_predict": 650},
+             "messages": [{"role": "system", "content": profil.personnaliser(f"{CONSIGNE_REBELLE} Avant de répondre, réfléchis en quelques lignes, pas plus.")}, *fil, {"role": "user", "content": profil.personnaliser(ordre)}, *suite]}
+    try:
+        recu = demander_ollama("chat", corps, 40, arret, tout_bas=True)["message"]
+    except (OSError, ValueError, KeyError) as e:
+        print("Réflexion :", type(e).__name__)
+        return []
+    notes = "\n".join(filter(None, (recu.get("thinking"), recu.get("content")))).strip()
+    return [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "reflechir", "arguments": {}}}]}, {"role": "tool", "tool_name": "reflechir", "content": notes[-4000:]}] if notes else []
+
+
+def franchement(texte, ordre="", arret=None, image=None):
+    """Rebelle tel quel : ni morale, ni jugement, ni premier mot imposé, et le hasard de son moteur. « Des réponses qui ne dépendent que de son moteur » (Untel, 01/01/2027) : ne rien y ajouter sans qu'il le demande.
+    Trois choses seulement autour de lui, qui ne touchent pas à ce qu'il pense : il ne ressort pas mot pour mot une phrase récente, il ne prétend pas avoir agi, car dans ce mode il ne fait que parler, et le PC fait les opérations qu'il choisit."""
+    global _dites
+    savoir = texte.partition("\n\nVos derniers échanges :")[0].partition("\n\nUntel te dit maintenant")[0]
+    if not SUR_LUI.search(normaliser(ordre)):
+        savoir = savoir.partition("\n\n")[0] if QUAND.search(normaliser(ordre)) else ""  # il glissait son café, sa routine, l'application ouverte et la date dans chaque réponse (« Lisbonne, qui marque le début de ta journée en ce vendredi »), au lieu de répondre
+    recents, cmd = _fil(), normaliser(ordre or texte)
+    fil = [{"role": "user" if qui == "Untel" else "assistant", "content": dit[:600]} for qui, dit in recents]
+    consigne, place = (AU_FOND, 1100) if DETAILLE.search(cmd) or REFLECHIS.search(cmd) else (CONSIGNE_REBELLE, 600)
+    _dites = [_mots(p) for qui, dit in recents if qui == "JARVIS" for p in re.split(r"(?<=[.!?…])\s+", dit)]
+    suite = [] if image else compter(ordre or texte, fil, arret)
+    if REFLECHIS.search(cmd) and not image:
+        suite += _penser(ordre or texte, fil, suite, arret)
+    try:
+        for _ in range(3):
+            brut = local(f"{consigne}\n\n{savoir}".strip(), ordre or texte, image=image, arret=arret, modele=REBELLE, fil=fil, suite=suite, longueur=place, **REGLAGES_REBELLE, suivre=lambda dit: a_la_volee('{"reponse": ' + json.dumps(dit, ensure_ascii=False)[:-1]))
+            phrases = [p for p in re.split(r"(?<=[.!?…])\s+", re.sub(r"[*_#`]+", "", brut).strip()) if p]
+            neuves = [p for p in phrases if not _redite(p)]
+            if phrases and len(neuves) == len(phrases) or deja_dit():
+                break
+            fil = [tour for tour in fil if tour["role"] == "user"]  # il ne recopie que ce qu'il relit
+    finally:
+        _dites = None
+    return {"reponse": sans_mains(profil.accorder(" ".join(neuves or phrases))), "actions": []}
+
+
 def sur_place(texte, ordre="", leger=None, image=None, arret=None):
     """L'avis du modèle local, ou du secours en ligne, qui ne reçoit que `leger`, jamais `image`, l'écran de l'utilisateur. Il ne peut pas annoncer une action sans la lancer : une seconde chance, puis la promesse est retirée."""
+    if (leger or image) and rebelle() and not ACTE.search(normaliser(ordre)):  # sans l'un ni l'autre, c'est un courrier ou un secret : le cerveau habituel s'en charge
+        return franchement(texte, ordre, arret, image)
     if OUI.fullmatch(normaliser(ordre).strip(" .!")):  # il oublie sinon ce qu'il vient de proposer
         dit = next((t for q, t in reversed(memoire.derniers_echanges(datetime.now(), nombre=2, tout=True)) if q == "JARVIS"), "")
         if "?" in dit:
@@ -352,7 +647,7 @@ def sur_place(texte, ordre="", leger=None, image=None, arret=None):
 
     def demander(suite="", leger=leger):
         avis = secours.ou_pc(lambda: jugement.lire(local(_consigne_du_pc(), texte + suite, AVIS, image=image, arret=arret)),
-                             leger and (lambda: {**jugement.lire(secours.demander((CONSIGNE_EN_LIGNE if secours.chez_qui() else CONSIGNE_LOCALE) + RAPPEL, leger + suite, AVIS)), "en_ligne": True}))
+                             leger and (lambda: {**jugement.lire(secours.demander((CONSIGNE_EN_LIGNE if secours.chez_qui() else CONSIGNE_LOCALE) + RAPPEL, leger + suite, AVIS, suivre=lambda brut: a_la_volee(brut), arret=arret)), "en_ligne": True}))
         avis["actions"] = _verifier_actions(avis["actions"], ordre, secours.chez_qui() if avis.get("en_ligne") else colibri.pret())  # d'abord : une action sans rapport ne tient aucune promesse
         return avis
     avis = demander()
@@ -368,7 +663,7 @@ def sur_place(texte, ordre="", leger=None, image=None, arret=None):
         avis["reponse"] = _sans_chiffre(avis["reponse"], ordre) or "Je préfère vérifier avant de te répondre."
     phrases = re.split(r"(?<=[.!?…])\s+", avis["reponse"].strip())
     personnel = re.search(r"\b(?:je|j'|mon|ma|mes|moi|me|m')", normaliser(ordre))  # là, proposer de l'aide a du sens
-    if avis.get("gravite") == 0 and not personnel and len(phrases) > 1 and len(" ".join(phrases[:-1])) > 24 and not phrases[-2].endswith("?") and re.match(r"(?:tu veux|veux[ -]tu|tu preferes|on (?:lance|regarde|passe|fait))\b.*\?$", normaliser(phrases[-1])):
+    if avis.get("gravite") == 0 and not personnel and len(phrases) > 1 and len(" ".join(phrases[:-1])) > 24 and not phrases[-2].endswith("?") and phrases[-1].endswith("?") and PROPOSE.match(normaliser(phrases[-1])):
         avis["reponse"] = " ".join(phrases[:-1])  # à une question simple, une réponse simple : ses propositions sont souvent absurdes
     avis["reponse"] = _sans_promesse(avis["reponse"]) or ("" if avis["actions"] else
                         "Là-dessus, je ne peux rien faire moi-même. Mais je t'écoute." if CONSTAT.match(normaliser(ordre)) else "Ça, je ne sais pas encore le faire.")

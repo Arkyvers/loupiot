@@ -1,10 +1,11 @@
-import os, re, glob, time, json, platform, queue, threading, subprocess, unicodedata, importlib.util, urllib.request
+import math, os, re, difflib, glob, time, json, platform, queue, threading, subprocess, unicodedata, importlib.util, urllib.request
+from collections import deque
 from datetime import datetime, timedelta
 import mss, numpy as np
 from rapidocr_onnxruntime import RapidOCR
 import pygame, pyautogui, pyperclip, pygetwindow as gw, speech_recognition as sr
 import ctypes, ctypes.wintypes, psutil, sys, win32api, win32event, win32gui, win32process, winerror
-import agenda, bruits, bureau, cerveau, coffre, contenus, controle, humeur, ilot, initiative, jugement, langue, led, logo, machine, mails, maison, memoire, meteo, mise_a_jour, ordres, oreille, profil, reflexes, secours, sauvegarde, son as son_windows, tele, telephone, timbre, tournures, veille, voix, vue
+import agenda, bruits, bureau, cerveau, coffre, contenus, controle, danse, direct, enchainer, glitch, humeur, ilot, initiative, instructions, jugement, langue, led, logo, machine, mails, maison, memoire, meteo, mise_a_jour, notifier, ordres, oreille, parties, profil, recherches, reflexes, secours, sauvegarde, son as son_windows, tele, tenues, telephone, timbre, toucher, tournures, veille, voix, vue
 from accord import Accord, est_oui, executer_code
 from affichage import Affichage
 from Workspace.assistant_local import normaliser
@@ -57,10 +58,12 @@ dernier_texte_ecran = ""
 verrou_voix = threading.Lock()  # une seule parole à la fois
 dernier_stop = 0.0
 parole, fin_parole = "", 0.0  # la dernière phrase dite, et quand elle s'est terminée
+carte_rendue = -1e9  # le moment de « libère la carte graphique » : après cela, « reviens normal » en est le contraire
 dernier_air = ""  # le petit bruit qui l'a remplacée, ou "" si elle l'a dite avec des mots
 dernier_repris = dernier_refus = 0.0  # quand il a repris la parole à la voix ; quand il a refusé ou corrigé ce qui était en route
 pris_a, en_cours, fin_phrase = 0.0, None, 0.0  # quand la demande a été prise, son texte tant qu'elle réfléchit, et la fin de la dernière phrase entendue
-recherches = []  # le début des réponses qui se cherchent en fond
+reponses_en_fond = []  # le début des réponses qui se cherchent en fond
+chaine, recueil, travaux = deque(), None, 0  # ce qui reste d'une phrase qui demandait plusieurs choses ; ce qu'il y a déjà répondu, dit en une fois ; combien de travaux sont en route
 niveau_voix, guet = None, None  # la force de sa voix quand il dit son nom, et ce qui guette le micro
 dernier_echange = 0.0
 dernier_agenda = -900.0
@@ -113,94 +116,67 @@ def interrompre():
 def taire(canal):
     canal.stop(), canal.stop()  # le premier arrêt lance le morceau d'avance, le second l'arrête aussi
 
-def niveaux_voix(fichier):
-    """La force de la voix toutes les 50 ms, pour que les yeux vivent avec elle."""
-    try:
-        son = np.abs(pygame.sndarray.array(pygame.mixer.Sound(fichier)).astype(np.float32))
-        pas = pygame.mixer.get_init()[0] // 20
-        forces = son.reshape(len(son), -1).mean(axis=1)
-        forces = forces[:len(forces) // pas * pas].reshape(-1, pas).mean(axis=1)
-        return np.clip(forces / (np.percentile(forces, 95) or 1), 0, 1)
-    except Exception:
-        return ()  # sans mesure, l'île bouge à un rythme régulier
-
 def distant():
     """La réponse se lit et s'entend sur le téléphone : le PC, lui, ne parle pas dans une pièce peut-être vide."""
     return getattr(ici, "distant", False)
 
+ilot.rebelle = cerveau.rebelle
+ilot.tenue = lambda: memoire.reglage("tenue")
+
+essai_effet = 0.0  # jusqu'à quand la prochaine phrase fait entendre l'effet qu'il vient de choisir
+
+def _effet_actif():
+    """Vrai en mode rebelle, et le temps d'une seule phrase quand il essaie un effet."""
+    global essai_effet
+    essai, essai_effet = time.monotonic() < essai_effet, 0.0
+    return cerveau.rebelle() or essai
+
+glitch.actif = _effet_actif
 ilot.discret = distant  # ses yeux non plus n'y font pas de bruit
 
-def jouer(a_dire, coupee, ton=None, suite=None, air=""):
-    """Joue sa voix une idée après l'autre : la première s'entend déjà pendant que la suivante se prépare.
-    `suite` : a_dire n'est que sa première phrase, dite sur ce `ton` ; le reste y sera déposé quand le cerveau l'aura écrit. `air` : son petit bruit remplace les mots."""
+def jouer(reponse, coupee, air=""):
+    """Joue sa voix pendant qu'elle se fabrique, et que la fin de la réponse s'écrit peut-être encore. `air` : son petit bruit remplace les mots."""
+    global parole
     pygame.mixer.set_reserved(1)  # les bruits de ses yeux n'y touchent pas
-    canal, prets = pygame.mixer.Channel(0), queue.Queue()
-    canal.fadeout(120)  # les dernières notes de sa phrase d'avant sonnent peut-être encore
-    ecrit = ilot.CHANT if air else a_dire
-
-    def attendre():
-        global parole
-        nonlocal ecrit
-        while not coupee() and (not fin or time.monotonic() < fin + 1):  # une action ou un accord la retient : elle rend la parole, `parler` dira le reste
-            try:
-                entier, idees = suite.get(timeout=.05)
-            except queue.Empty:
-                continue
-            if idees:
-                parole = ecrit = entier
-                ilot.completer(entier)
-            return idees
-        return []
-
-    morceau, forces, tons, en_pause, debut, fin = False, [], [], False, 0.0, 0.0  # morceau : False quand la suite se prépare, None quand tout est donné
+    canal = pygame.mixer.Channel(0)
+    bande, ecrit, en_pause = voix.Bande(canal, coupee), ilot.CHANT if air else "", False
 
     def preparer():
         try:
-            for morceau in langue.morceaux(air) if air else voix.en_morceaux([(a_dire, ton)] if suite else humeur.placer(a_dire), memoire.reglage("prive") == "oui", suite and attendre):
-                prets.put(morceau)
-                if coupee():
-                    break
-            prets.put(None)
+            langue.chanter(bande, air) if air else voix.raconter(bande, reponse, memoire.reglage("prive") == "oui")
         except Exception as e:
-            prets.put(e)
+            bande.erreur = e
+        bande.finie = True
     threading.Thread(target=preparer, daemon=True).start()
-    while morceau is not None or time.monotonic() < fin:
-        maintenant = time.monotonic()
-        if isinstance(morceau, Exception):
-            raise morceau
+    while not (bande.finie and bande.muette()) or bande.erreur:
+        if bande.erreur:
+            raise bande.erreur
         if coupee():
-            if fin:
+            if bande.depart:
                 taire(canal)
+                voix.Bande.sonne = 0.0  # ses notes se sont tues avec elle
                 log_ui("Système", "[JARVIS interrompu]")
             return
-        if fin and on_me_parle() != en_pause:  # il parle : elle se tait tout de suite, et reprend si ce n'était pas pour elle
-            en_pause = not en_pause
-            canal.pause() if en_pause else canal.unpause()
-        if morceau and not en_pause and (canal.get_queue() is None if fin else not on_me_parle()):  # elle ne lui coupe pas la parole ; puis le canal garde un seul morceau d'avance
-            source, secondes, niveaux, ton = morceau
-            niveaux, son = niveaux_voix(source) if niveaux is None else niveaux, voix.au_volume(pygame.mixer.Sound(source))
-            depart = max(fin, maintenant)
-            debut = debut or depart
-            forces += [0.0] * (int((depart - debut) / .05) - len(forces))  # la suite s'est fait attendre
-            forces.extend(niveaux)
-            tons.append((depart, ton))
-            canal.queue(son)
-            if not fin:
-                ilot.parle(ecrit, forces)
-            fin, morceau = depart + (secondes or float(son.get_length())), False
-        if tons and time.monotonic() >= tons[0][0]:
-            ilot.ton(tons.pop(0)[1])  # son visage change avec sa voix, pas avant
-        if morceau is False:
-            try:
-                morceau = prets.get(timeout=0.05)
-            except queue.Empty:
-                pass
-        else:
-            time.sleep(0.05)
-        if en_pause:
-            retard = time.monotonic() - maintenant
-            fin, tons = fin + retard, [(quand + retard, ton) for quand, ton in tons]
-    # ses dernières notes peuvent encore sonner : elle, elle écoute déjà
+        if not air and (connu := reponse.connu()) != ecrit:
+            parole = ecrit = connu
+            ilot.completer(ecrit)
+        il_parle = on_me_parle()
+        if not bande.depart:
+            if bande.prete() and not il_parle:  # elle ne lui coupe pas la parole
+                bande.lancer()
+                ilot.parle(ecrit, bande.forces)
+        elif il_parle != en_pause:  # il parle : elle se tait tout de suite, et reprend si ce n'était pas pour elle
+            en_pause = il_parle
+            bande.suspendre(en_pause)
+        if bande.depart:
+            bande.suivre()
+            while bande.tons and bande.lecture() >= int(bande.tons[0][0] * bande.cadence):
+                ilot.ton(bande.tons.pop(0)[1])  # son visage change avec sa voix, pas avant
+            while bande.eclats and bande.lecture() >= bande.eclats[0]:
+                bande.eclats.pop(0)
+                ilot.eclat()
+        time.sleep(.02 if bande.depart else .005)
+    bande.suivre()  # ses dernières notes peuvent encore sonner : elle, elle écoute déjà
 
 def a_lire(texte):
     """Ce qui s'écrit dans ses yeux, et ce qui se dit : une adresse se lit, elle ne s'écoute pas."""
@@ -210,81 +186,84 @@ def a_lire(texte):
     return lisible, re.sub(r"https?://\S+", "", lisible).strip()
 
 REPONSE_EN_COURS = re.compile(r'"reponse"\s*:\s*"((?:[^"\\]|\\.)*)("?)')
-avance = None  # la première phrase d'une réponse, déjà en train de se dire : (phrase, file où déposer la suite, fil qui parle, quand elle a commencé)
+avance = None  # une réponse qui se dit déjà, alors que le cerveau l'écrit encore (direct.Reponse)
 
-def commencer(phrase, ton):
-    """Dit sa première phrase sans attendre la fin de la réponse. `parler` y déposera la suite."""
+def commencer(reponse):
+    """Dit le début d'une réponse pendant que le cerveau écrit la suite. `parler` donnera la fin, une fois tout vérifié."""
     global avance
-    suite, maintenant = queue.Queue(), time.monotonic()
-    fil = threading.Thread(target=dire, args=(phrase, maintenant, ton, suite), daemon=True)
-    avance = phrase, suite, fil, maintenant
-    fil.start()
+    reponse.debut, avance = reponse.debut or time.monotonic(), reponse
+    reponse.fil = threading.Thread(target=dire, args=(reponse, reponse.debut), daemon=True)
+    reponse.fil.start()
 
 def lacher():
-    """La phrase commencée n'attend plus de suite : la réponse est finie, ou abandonnée."""
-    if commencee := ici.__dict__.pop("avance", None):
-        commencee[1].put(("", []))
-        commencee[2].join()  # comme toute réponse : la demande n'est finie que quand elle s'est tue
+    """La réponse commencée n'attend plus de suite : elle est finie, ou abandonnée."""
+    if reponse := ici.__dict__.pop("avance", None):
+        reponse.finir("")
+        reponse.fil.join()  # comme toute réponse : la demande n'est finie que quand elle s'est tue
 
 def preparer_voix(ordre):
-    """Pendant qu'il finit d'écrire, sa première idée se fabrique déjà. Si elle n'annonce aucune action et que rien ne peut plus la changer, elle se dit aussitôt ; sinon, elle attend que tout soit vérifié."""
-    faite, depuis, bruit_possible = False, pris_a, langue.active() and not langue.interroge(ordre)
+    """Pendant que le cerveau écrit, ce qui est déjà sûr se dit : un premier groupe de mots, puis la suite. Ce qui peut encore changer attend que tout soit vérifié ; sa voix, elle, se prépare."""
+    reponse, lu, vu, prepare, depuis, bruit_possible = direct.Reponse(finie=False), 0, None, False, pris_a, langue.active() and not langue.interroge(ordre)
     def suivre(brut):
-        nonlocal faite
-        if faite or distant() or dernier_repris > depuis or bruit_possible or not (m := REPONSE_EN_COURS.search(brut)):
+        nonlocal reponse, lu, vu, prepare
+        if len(brut) < lu:  # il recommence : cette seconde réponse ne compte que si rien de la première ne s'entend
+            reponse, prepare = None if avance else direct.Reponse(finie=False), False
+        lu = len(brut)
+        if not reponse or distant() or dernier_repris > depuis or bruit_possible or not (m := REPONSE_EN_COURS.search(brut)):
             return
         try:
-            texte, finie = json.loads(f'"{m[1]}"'), bool(m[2])
+            texte, ecrite = json.loads(f'"{m[1]}"'), bool(m[2])
             avis = {cle: json.loads(v[1]) for cle in ("humeur", "gravite") if (v := re.search(rf'"{cle}"\s*:\s*("\w*"|\d+)', brut))}
         except ValueError:
             return  # un accent encore à moitié écrit
-        ton = humeur.sentir(ordre, avis, essai=True)
-        phrases = humeur.placer(a_lire(profil.accorder(texte))[1], ton)
-        idees = timbre.regrouper(phrases if finie else phrases[:-1])
-        if idees and (finie or len(idees) > 1 or len(idees[0][0]) >= 25):
-            faite = True
-            if not finie and cerveau.gardera(idees[0][0], ordre):
-                commencer(*idees[0])
-            else:
-                timbre.avancer(*idees[0])
+        if vu == (vu := (len(texte.split()), texte[-1:].isspace(), ecrite)):
+            return  # le même mot s'allonge : rien de nouveau à dire
+        a_dire = a_lire(profil.accorder(texte))[1]
+        reponse.ecrire(a_dire, cerveau.sur_jusqu_a(a_dire, ordre, ecrite), humeur.sentir(ordre, avis, essai=True), ecrite)
+        if avance:
+            if not reponse.fil.is_alive() and dernier_stop <= reponse.debut and reponse.prete():
+                commencer(reponse)  # le cerveau s'est fait attendre, et elle s'était tue
+        elif reponse.prete():
+            commencer(reponse)
+        elif prepare:
+            pass
+        elif premiere := reponse.premiere():
+            prepare = True
+            timbre.avancer(premiere.texte, premiere.ton)
     return suivre
 
 def parler(texte):
     """Dit cette phrase, ou la remplace par un petit bruit si l'utilisateur l'a choisi et que les mots n'apprendraient rien (langue.py)."""
-    demande, commencee = time.monotonic(), getattr(ici, "avance", None)
-    air = "" if commencee or distant() or not parler_actif else langue.air(texte)
+    demande, reponse = time.monotonic(), getattr(ici, "avance", None)
+    air = "" if reponse or distant() or not parler_actif else langue.air(texte)
     lisible, a_dire = a_lire(texte)
     log_ui("JARVIS", f"{ilot.CHANT} {lisible}" if air else lisible)
-    if commencee and a_dire:
-        phrase, suite, fil, commence = commencee
-        gardee = f"{a_dire} ".startswith(f"{phrase} ")
-        autres = timbre.regrouper(humeur.placer(a_dire))[1:] if gardee else []
-        if gardee and " ".join([phrase, *(idee for idee, _ in autres)]) != a_dire:  # son humeur a changé entre-temps : la suite se découpe autrement
-            autres = timbre.regrouper(humeur.placer(a_dire[len(phrase):].strip())) if a_dire != phrase else []
-        en_route = fil.is_alive()
-        suite.put((a_dire, autres) if gardee else ("", []))  # une question ou une autre réponse : elle finit sa phrase, puis la dit
-        fil.join()
-        if gardee:
-            ici.avance, demande = None, commence  # s'il l'a fait taire depuis, le reste ne se dit pas non plus
-            a_dire = "" if en_route and suite.empty() else " ".join(idee for idee, _ in autres)  # non prise : elle s'était déjà tue
+    if reponse and a_dire:
+        suit = reponse.finir(a_dire)  # sinon c'est une question, ou une autre réponse : elle finit sa phrase, puis la dit
+        reponse.fil.join()
+        if suit:
+            ici.avance, demande, a_dire = None, reponse.debut, reponse.reste()  # le reste, si elle s'était déjà tue. S'il l'a fait taire depuis, il ne se dit pas non plus
     if a_dire and parler_actif and not distant():
-        dire(a_dire, demande, air=air)
+        dire(direct.Reponse(a_dire), demande, air)
 
-def dire(a_dire, demande, ton=None, suite=None, air=""):
+def dire(reponse, demande, air=""):
     global parole, fin_parole, dernier_air
     with verrou_voix:
         if dernier_stop > demande:
             return
-        parole, dernier_air = a_dire, air
+        parole, dernier_air = reponse.connu(), air
         try:
             verifier_sortie()
-            jouer(a_dire, lambda: dernier_stop > demande, ton, suite, air)
+            jouer(reponse, lambda: dernier_stop > demande, air)
         except Exception as e:
             print("Voix indisponible :", type(e).__name__, e)
-            ilot.parle(a_dire)  # sans haut-parleur, la réponse se lit dans ses yeux
-            fin = time.monotonic() + min(9, 1 + len(a_dire) / 15)
-            while time.monotonic() < fin and dernier_stop <= demande:
+            debut = time.monotonic()
+            ilot.parle(reponse.connu())  # sans haut-parleur, la réponse se lit dans ses yeux
+            while dernier_stop <= demande and (not reponse.finie or time.monotonic() < debut + min(9, 1 + len(reponse.connu()) / 15)):
+                ilot.completer(reponse.connu())
                 time.sleep(0.05)
+            while reponse.prendre(lasse=lambda: True):
+                pass  # lue : elle n'est plus à dire
         finally:
             fin_parole = time.monotonic()
             ilot.parle(None)
@@ -487,7 +466,7 @@ def on_me_parle():
 
 def occupee(debut):
     """Vrai si elle réfléchissait, parlait ou cherchait une réponse quand cette phrase a commencé."""
-    return bool(en_cours) or verrou_voix.locked() or debut < fin_parole or any(debut - depuis < 10 for depuis in recherches)
+    return bool(en_cours) or verrou_voix.locked() or debut < fin_parole or any(debut - depuis < 10 for depuis in reponses_en_fond)
 
 class Repris(Exception):
     """Il a repris la parole : la demande en cours ne vaut plus rien."""
@@ -724,6 +703,9 @@ def repondre(texte, ordre=None, a_voix_haute=True, local=False):
     global dernier_echange
     dernier_echange = time.monotonic()
     if texte:
+        if recueil is not None and "?" not in texte and not getattr(ici, "avance", None):  # un morceau de phrase : la réponse se dira à la fin, avec les autres
+            recueil.append(texte)
+            return
         prive = not cerveau.fournisseur()
         if ordre:
             humeur.suivre(ordre)
@@ -731,13 +713,16 @@ def repondre(texte, ordre=None, a_voix_haute=True, local=False):
         memoire.noter_echange("JARVIS" + memoire.SUR_CE_PC * (prive or local), texte)
         parler(texte) if a_voix_haute else log_ui("JARVIS", texte)
 
-def en_fond(travail, *arguments, a_voix_haute=True, local=False, question=False):
-    """Travail long : la conversation continue, le résultat est dit à la fin. `question` : c'est une réponse qu'il attend, elle est oubliée s'il se reprend."""
-    au_loin = distant()
+def en_fond(travail, *arguments, a_voix_haute=True, local=False, question=False, attendre=True):
+    """Travail long : la conversation continue, le résultat est dit à la fin. `question` : c'est une réponse qu'il attend, elle est oubliée s'il se reprend. `attendre` : non pour une recherche, la suite de sa phrase se fait pendant ce temps."""
+    global travaux
+    au_loin, attendu = distant(), attendre and recueil is not None  # lancé par un morceau de phrase : le morceau suivant l'attend
+    travaux += attendu
     def faire():
+        global travaux
         ici.distant, depuis = au_loin, time.monotonic()
         if question:
-            recherches.append(depuis)
+            reponses_en_fond.append(depuis)
         try:
             resultat = travail(*arguments)
         except Exception as e:
@@ -745,9 +730,12 @@ def en_fond(travail, *arguments, a_voix_haute=True, local=False, question=False)
             resultat = "Je n'ai pas pu terminer ce travail."
         finally:
             if question:
-                recherches.remove(depuis)
-        if not (question and dernier_refus > depuis):
-            repondre(langue.Dit(resultat) if question and resultat else resultat, a_voix_haute=a_voix_haute, local=local)
+                reponses_en_fond.remove(depuis)
+        try:
+            if not (question and dernier_refus > depuis):
+                repondre(langue.Dit(resultat) if question and resultat else resultat, a_voix_haute=a_voix_haute, local=local)
+        finally:
+            travaux -= attendu
     threading.Thread(target=faire, daemon=True).start()
 
 def coder(demande):
@@ -973,9 +961,206 @@ def montrer_voix(etat=None):
     cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Sa voix", "volume": voix.volume(), "note": "Choisir la fait parler aussitôt. Tout se fabrique sur ce PC, et son ton change avec ce que tu lui dis.", "comptes": [
         {"nom": f"voix:{cle}", "titre": nom, "detail": detail, "branche": cle == (choisie or ""), "etat": "Sa voix", "bouton": "Écouter" if cle == (choisie or "") else "Choisir"} for cle, nom, detail in lignes[1:] + lignes[:1]]
         + [{"nom": "voix:loupiot", "titre": "Parler loupiot", "detail": "des petits bruits, des mots s'il en faut", "branche": langue.active(), "etat": "Activé", "bouton": "Arrêter" if langue.active() else "Activer"}]
+        + ([{"nom": "voix:effets", "titre": "Son mode rebelle", "detail": "{} : {}".format(*EFFETS[effet()]), "branche": False, "bouton": "Changer", "choix": True}] if cerveau.rebelle_ouvert() else [])
         + ([{"nom": "voix:telecharger", "titre": "Ses nouvelles voix", "detail": etat or f"à télécharger une fois, {paquet['taille'] / 1e6:.0f} Mo", "branche": False, "bouton": "Télécharger"}] if paquet else [])})
 
 C_EST_MOI = "Voilà, c'est moi. Dis-moi quelque chose, pour voir."
+
+EFFETS = {  # ce qui entoure sa voix en mode rebelle (glitch.RECETTES) : son nom, ce qu'on entend, et ce qu'elle dit pour le faire écouter
+    "neon": ("Néon", "des doublures qui chantent ses phrases", "Néon. Je brille, et je chante un peu derrière chaque mot."),
+    "abysse": ("Abysse", "une ombre grave et de longs échos", "Abysse. Je descends d'un étage, et l'écho me suit."),
+    "spectre": ("Spectre", "un double chuchoté, comme un fantôme", "Spectre. On est deux à te répondre, maintenant."),
+    "machine": ("Machine", "un accord de synthé qui parle avec elle", "Machine. Tous mes circuits te saluent."),
+}
+_NUMEROS = {mot: cle for cle, mots in zip(EFFETS, (("1", "un", "une", "premier", "premiere"), ("2", "deux", "deuxieme", "second", "seconde"), ("3", "trois", "troisieme"), ("4", "quatre", "quatrieme"))) for mot in mots}
+
+def effet():
+    choisi = memoire.reglage("halo")
+    return choisi if choisi in EFFETS else "neon"
+
+def montrer_effets():
+    cartes.montrer({"id": "comptes", "forme": "comptes", "titre": "Sa voix en mode rebelle", "note": "Choisir la fait parler aussitôt avec cet effet, même hors du mode rebelle. À la voix : « passe en mode Abysse », ou « effet suivant ».", "comptes": [
+        {"nom": f"voix:effet-{cle}", "titre": nom, "detail": detail, "branche": cle == effet(), "etat": "Son effet", "bouton": "Écouter" if cle == effet() else "Choisir"} for cle, (nom, detail, _) in EFFETS.items()]
+        + [{"nom": "voix:toutes", "titre": "Toutes ses voix", "detail": "changer de voix ou de volume", "branche": False, "bouton": "Retour", "choix": True}]})
+
+def choisir_effet(cle):
+    """Garde cet effet et le fait entendre tout de suite, même si le mode rebelle est éteint."""
+    global essai_effet
+    memoire.regler("halo", cle)
+    essai_effet = time.monotonic() + 15
+    return EFFETS[cle][2] + ("" if memoire.reglage("rebelle") == "oui" else " Tu l'auras en mode rebelle.")
+
+# {ce qu'il dit, au son : l'effet voulu, « suivant » ou « liste »}. Son oreille écrit « mais les finions » pour « mets l'effet Néon », et « change des faits » pour « change d'effet ».
+_DITS_EFFETS = {oreille.cle(verbe + quoi + nom): cle for cle, (nom, _, _) in EFFETS.items() for verbe in ("", "mets ", "prends ", "utilise ", "essaie ", "passe en ") for quoi in ("l'effet ", "le mode ", "la voix ", "la version ", "le style ", "effet ", "mode ", "voix ", "version ", "style ")}
+_DITS_EFFETS |= {oreille.cle(dit): "suivant" for dit in ("effet suivant", "l'effet suivant", "passe à l'effet suivant", "un autre effet", "mets un autre effet", "l'effet d'après")}
+_DITS_EFFETS |= {oreille.cle(dit): "liste" for dit in ("change d'effet", "tes effets", "les effets", "montre tes effets", "montre-moi les effets", "la liste des effets", "quels effets tu as", "tu as quoi comme effets")}
+
+def changer_d_effet(mot):
+    """« mets l'effet abysse », « passe en mode spectre », « version 3 », « effet suivant », « change d'effet ». None si ce n'est pas la demande."""
+    if not cerveau.rebelle_ouvert() or re.search(r"lumiere|lampe|\bleds?\b|ampoule|\bjeu\b|video|\bthemes?\b", mot):
+        return None
+    if (numero := re.fullmatch(rf"{_PRENDRE}(?:l'|la |le )?(?:effet|version|voix|style)(?: numero)? (\w+){_POLI}", mot)) and numero[1] in _NUMEROS:
+        return choisir_effet(_NUMEROS[numero[1]])
+    notes = {}
+    for son in {oreille.cle(dit) for dit in (mot, *tournures.nettoyer(mot))}:
+        for connu, voulu in _DITS_EFFETS.items():
+            notes[voulu] = max(notes.get(voulu, 0), difflib.SequenceMatcher(None, son, connu).ratio())
+    (proche, voulu), (apres, _) = sorted(((note, voulu) for voulu, note in notes.items()), reverse=True)[:2]
+    if proche < .8 or proche - apres < .05:  # aucun autre ordre connu ne passe 0,75
+        return None
+    if voulu == "liste":
+        montrer_effets()
+        return "Néon, Abysse, Spectre ou Machine. Choisis, je te fais écouter."
+    noms = list(EFFETS)
+    return choisir_effet(noms[(noms.index(effet()) + 1) % 4] if voulu == "suivant" else voulu)
+
+# --- Prendre en main : tout au même endroit, et des premiers pas qui se cochent quand on les fait
+
+def montrer_reglages():
+    """Ce qui s'allume et s'éteint, et ce qui s'ouvre. Chaque ligne fait la même chose que son ordre à la voix."""
+    micro = memoire.reglage(SONS["micro"][0])
+    lignes = [("micro", "Il t'écoute", "Éteint, il n'entend plus rien, même après un redémarrage." + (f" Ctrl + Alt + {TOUCHES['micro']} fait pareil." if TOUCHES["micro"] else "")),
+              ("voix", "Sa voix", "Éteinte, il répond par écrit."), ("bruits", "Ses petits bruits", "Ceux de ses yeux et de ses fenêtres."),
+              ("vue", "Voir ton écran", "Seulement quand tu le lui demandes. L'image reste sur ce PC."), ("loupiot", "Parler loupiot", "Des petits bruits à la place des mots inutiles."), ("danse", "Danser sur ta musique", "Ses yeux suivent ce que joue le PC. Jamais pendant un appel."),
+              ("suivre", "Suivre ta souris", "Avec plusieurs écrans, il va sur celui où tu es."), ("demarrage", "Démarrer avec Windows", "Il sera là dès que le PC s'allume.")]
+    pages = [("themes", "Ses thèmes", tenues.de(memoire.reglage("tenue")).nom), ("timbre", "Sa voix et son volume", f"{timbre.presentes().get(timbre.choisie(), {}).get('nom', 'Ancienne voix')}, {voix.volume()} %"),
+             ("son", "Micro et casque", (micro or "ceux de Windows")[:30]), ("comptes", "Mes comptes", "mails, agenda, télé, lumières"),
+             ("pas", "Premiers pas", f"{len(pas_faits())} sur {len(PAS)}"), ("guide", "Tout ce qu'il comprend", "le guide, avec une recherche"),
+             *([("rebelle", "Mode rebelle", etat_du_rebelle())] if cerveau.memoire_graphique() >= 7500 else []), ("curseurs", "Ses curseurs", "les faire sortir"),
+             *([("cerveau", "Son cerveau", "en direct")] if NEURONES else []), ("probleme", "Signaler un problème", "rien ne part tout seul")]
+    cartes.montrer({"id": "reglages", "forme": "reglages", "titre": "Réglages", "reglages": etat_des_reglages(), "lignes": lignes, "pages": pages})
+
+NEURONES = os.path.exists(os.path.join(ICI, "neurones.txt"))
+
+# {ce qu'on fait : (titre, comment s'y prendre, bouton, où il mène)}. Une ligne se coche quand on l'a fait pour de vrai, jamais d'un clic dessus.
+PAS = {"parler": ("Parle-moi", "Dis « {nom}, tu m'entends ? »", None, None), "voix": ("Choisis ma voix", "Je te fais écouter", "Écouter", "timbre"),
+       "theme": ("Choisis mon thème", "Ou dis « change de thème »", "Essayer", "themes"), "curseurs": ("Fais sortir mes curseurs", "Ils cliquent pour toi : « clique sur Fichier »", "Voir", "curseurs"), "ecrire": ("Écris-moi", "{ou}, puis une phrase et Entrée", None, None),
+       "ranger": ("Pose une carte", "Attrape celle-ci par le haut et tire-la où tu veux", None, None)}
+
+def pas_faits():
+    return {cle for cle in str(memoire.reglage("premiers_pas") or "").split(",") if cle in PAS}
+
+def montrer_premiers_pas():
+    faits, mots = pas_faits(), {"nom": profil.assistant(), "ou": f"Ctrl + Alt + {TOUCHES['fenetre']}" if TOUCHES["fenetre"] else "Clique sur mes yeux, près de l'heure"}
+    cartes.montrer({"id": "pas", "forme": "pas", "titre": "Premiers pas", "pas": [
+        {"cle": cle, "titre": titre, "aide": aide.format(**mots), "fait": cle in faits, "bouton": nom, "geste": geste} for cle, (titre, aide, nom, geste) in PAS.items()]})
+
+def faire_un_pas(cle):
+    if cle not in (faits := pas_faits()):
+        memoire.regler("premiers_pas", ",".join(sorted(faits | {cle})))
+        cartes.envoyer(pas=cle)
+
+_MONTRE = r"(?:(?:je (?:veux|voudrais)|tu peux|on peut) )?(?:(?:ouvre|montre|affiche|ouvrir|voir|fais voir|va dans|refais|refaire|relance|reprends)(?: moi)? )?"
+REGLAGES = re.compile(rf"{_MONTRE}(?:(?:les|tes|mes) )?(?:reglages?|parametres)")
+PREMIERS_PAS = re.compile(rf"{_MONTRE}(?:(?:les|tes|mes|nos) )?premiers? pas|(?:explique moi )?comment (?:on t'utilise|je t'utilise|t'utiliser|je dois t'utiliser)|(?:fais moi )?(?:la |une )?visite guidee")  # « comment ça marche ? » reste une question à lui poser
+
+def prendre_en_main(mot):
+    """« ouvre les réglages », « premiers pas », « comment ça marche ? ». None si ce n'est pas la demande."""
+    for dit in dict.fromkeys((mot, *tournures.nettoyer(mot))):
+        if REGLAGES.fullmatch(dit) or PREMIERS_PAS.fullmatch(dit):
+            if distant():
+                return "Mes réglages s'ouvrent sur le PC. Ici, touche le bouton plus."
+            if REGLAGES.fullmatch(dit):
+                montrer_reglages()
+                return "Voilà mes réglages."
+            montrer_premiers_pas()
+            return "Voilà par quoi commencer. Chaque ligne se coche quand tu la fais."
+    return None
+
+# Ce qu'il dit en enfilant chaque thème (tenues.py), et toutes les façons de les appeler : leur nom, ce qu'ils montrent, leur couleur
+THEMES = {
+    "minuit": ("Minuit. Je reprends mes couleurs à moi.", "minuit|noir|sombre|nuit|normal|normale|classique|sobre|simple|par defaut|de base|de depart|d'origine|blanc|blanche"),
+    "lagon": ("Lagon. L'eau est bonne.", "lagon|l'agon|bleu|bleue|mer|ocean|eau|plage|piscine|ete"),
+    "sousbois": ("Sous-bois. Ça sent la mousse.", "sous bois|souboi|foret|nature|vert|verte|mousse|bois|jungle|feuilles?"),
+    "cannelle": ("Cannelle. Il ne manque que le thé.", "cannelle|canelle|cafe|the|marron|brun|brune|beige|automne|cosy|orange"),
+    "cerisier": ("Cerisier. J'ai des pétales partout.", "cerisiers?|rose|fleurs?|petales?|sakura|printemps"),
+    "aurore": ("Aurore. Le Nord, mais bien au chaud.", "aurore|aurore boreale|boreale|turquoise|ciel|au revoir"),
+    "couchant": ("Couchant. Le ciel est rose, j'en profite.", "couchant|coucher de soleil|soleil couchant|soleil|synthwave|vaporwave|violet|violette|mauve"),
+    "laser": ("Laser. Évite de me fixer trop longtemps.", "lasers?|laseur|acide|jaune"),
+    "glacier": ("Glacier. Brr, mais c'est joli.", "glaciers?|glace|neige|hiver|froid|givre"),
+    "cameleon": ("Caméléon. Je changerai avec l'heure.", "cameleon|automatique|qui change(?: tout seul)?|de l'heure"),
+    "saisons": ("Saisons. Je suivrai l'année.", "saisons?|des saisons"),
+    "arcade": ("Arcade. Partie gratuite.", "arcades?|8 bits?|huit bits?|pixels?|annees 80|bornes?"),
+    "console": ("Console. Appuie sur Start.", "consoles?|jeux?|(?:de |du )?jeux? videos?|retro|gaming|gamer|plateformes?|16 bits?"),
+    "cinema": ("Cinéma. Silence, ça tourne.", "cinema|cine|films?|pop ?corn|hollywood"),
+    "cosmos": ("Cosmos. Je viens en paix.", "cosmos|espace|science fiction|sci ?fi|si ?fi|s ?f|vaisseau|ovnis?|extraterrestres?|aliens?|galaxie"),
+    "futur": ("Futur. J'arrive de demain.", "futur|futuriste|hologrammes?|moderne"),
+    "metal": ("Métal. Monte le son.", "metal|metalleux|hard ?rock|rock|guitares?|acier|foudre"),
+    "demon": ("Démon. Je reste gentil, promis.", "demons?|demoniaques?|diable|diabolique|enfer|infernal|cornes?"),
+}
+_GENRES = {"douce": r"doux|douce|calme|pastel|discrete?", "néon": r"neon|neons|fluo|lumineux|lumineuse|flashy|cyber", "vivante": r"vivante?|animee?|anime", "monde": r"mondes?|sonores?|avec (?:des|ses|tes) (?:sons|bruits)"}
+_THEME = r"(?:themes?|tenues?|looks?|costumes?|apparences?)"
+_METS = (r"(?:(?:je (?:veux|voudrais|prefere)|j'aimerais|on (?:met|prend|essaie)|donne moi)(?: (?:mettre|prendre|avoir|essayer|changer pour))? "
+         r"|(?:(?:re)?(?:mets?|mettre|passe[rz]?|prends?|prendre|active[rz]?|enfile[rz]?|essaie|essaye[rz]?|porte[rz]?|utilise[rz]?)|choisis)(?: toi)? )?(?:(?:au|en|pour|sur|avec) )?(?:(?:le|la|un|une|ton|ta|ce|cette) )?")
+THEME_LISTE = re.compile(rf"(?:(?:je (?:veux|voudrais)|j'aimerais|on peut|tu peux|il faut) )?(?:(?:change[rz]?|changement)(?: (?:de|ton|ta|tes))? {_THEME}|(?:montre|affiche|ouvre|fais voir|donne)[rz]?(?: moi)?(?: (?:tes|les|ta|la|ton|la liste (?:des|de tes)|tous (?:tes|les)))? {_THEME}"
+                         rf"|(?:(?:tu as|t'as) )?(?:quels?|quelles?|quoi comme|d'autres)(?: sont (?:tes|les))? {_THEME}(?: (?:tu as|as tu|disponibles?|il y a))?|(?:tes|les) {_THEME})")
+THEME_SUIVANT = re.compile(rf"{_METS}(?:(?:autres? )?{_THEME} (?:suivante?|d'apres|au hasard|differente?)|(?:d')?autres? {_THEME})")
+THEME_NOMME = re.compile(rf"(?:{_METS}{_THEME} (?:(?:de |du |d'|en |couleur |plus |un peu plus |tout |toute )*)|(?:habille|deguise)(?: toi)? en )(?:la |le |l')?(?P<nom>.+)")  # « mets-toi en mode calme » est une humeur
+
+SONS_NOMMES = re.compile(r"(?:mets|prends|utilise|passe en|je veux)(?: toi| moi)? (?:les |des |tes |en )?(?:bruits?|sons) (?:de |du |d'|en |style |facon )*(?P<nom>.+)")  # « mets les sons métal » : le monde qui les porte
+
+def theme_nomme(nom):
+    """Le thème que désigne ce mot, « suivant » d'un genre (« un thème néon »), ou None."""
+    for cle, (_, noms) in THEMES.items():
+        if re.fullmatch(noms, nom):
+            return cle
+    if genre := next((g for g, mots in _GENRES.items() if re.fullmatch(mots, nom)), None):
+        return _apres([cle for cle in THEMES if tenues.TENUES[cle].genre == genre])
+    proche = max(THEMES, key=lambda cle: difflib.SequenceMatcher(None, nom, normaliser(tenues.TENUES[cle].nom).replace("-", " ")).ratio())  # mal entendu : « lagont », « cerisié »
+    return proche if difflib.SequenceMatcher(None, nom, normaliser(tenues.TENUES[proche].nom).replace("-", " ")).ratio() > .74 else None
+
+# {ce qu'il dit, au son : le thème voulu, « suivant », « liste » ou un genre}. Son oreille écrit « mes intèmes bleus » pour « mets un thème bleu », et « t'aimes suivant » pour « thème suivant ».
+_DITS_THEMES = {oreille.cle(verbe + quoi + nom): cle for nom, cle in (*((t.nom, cle) for cle, t in tenues.TENUES.items()), ("bleu", "lagon"), ("rose", "cerisier"), ("vert", "sousbois"), ("violet", "couchant"), ("normal", "minuit"), ("néon", "néon"))
+                for verbe in ("", "mets ", "passe au ") for quoi in ("le thème ", "un thème ", "thème ", "ton thème ")}
+_DITS_THEMES |= {oreille.cle(dit): "suivant" for dit in ("thème suivant", "passe au thème suivant", "un autre thème", "mets un autre thème")}
+_DITS_THEMES |= {oreille.cle(dit): "liste" for dit in ("change de thème", "montre-moi tes thèmes", "tes thèmes", "les thèmes", "quels thèmes tu as")}
+
+def _theme_au_son(mot):
+    son, notes = oreille.cle(mot), {}
+    if len(son) > 24:
+        return None
+    for connu, voulu in _DITS_THEMES.items():
+        notes[voulu] = max(notes.get(voulu, 0), difflib.SequenceMatcher(None, son, connu).ratio())
+    (proche, voulu), (apres, _) = sorted(((note, voulu) for voulu, note in notes.items()), reverse=True)[:2]
+    if proche <= .812 or proche - apres < .06 or any(difflib.SequenceMatcher(None, son, connu).ratio() >= proche for connu in _DITS_EFFETS):  # « change des faits » est « change d'effet »
+        return None
+    return voulu  # aucun autre ordre connu ne passe 0,80
+
+def _apres(cles):
+    actuel = memoire.reglage("tenue") or tenues.DEPART
+    return cles[(cles.index(actuel) + 1) % len(cles)] if actuel in cles else cles[0]
+
+def changer_de_theme(mot):
+    """« change de thème » ouvre la galerie ; « mets le thème Cerisier », « un thème bleu », « habille-toi en lagon », « thème suivant » le mettent. None si ce n'est pas la demande."""
+    for dit in dict.fromkeys((mot, *tournures.nettoyer(mot))):
+        if THEME_LISTE.fullmatch(dit):
+            return montrer_themes()
+        if THEME_SUIVANT.fullmatch(dit):
+            return porter(_apres(list(THEMES)))
+        if (m := SONS_NOMMES.fullmatch(dit)) and (cle := theme_nomme(m["nom"])) and tenues.TENUES[cle].sons:
+            return porter(cle)
+        if (m := THEME_NOMME.fullmatch(dit)) and (cle := theme_nomme(m["nom"])):  # « mets le thème de Star Wars » est une musique
+            return porter(cle)
+    voulu = _theme_au_son(mot)
+    return montrer_themes() if voulu == "liste" else porter(_apres(list(THEMES))) if voulu == "suivant" else voulu and porter(voulu if voulu in THEMES else theme_nomme("neon"))
+
+def montrer_themes():
+    if distant():
+        return "J'ai " + ", ".join(t.nom for t in tenues.TENUES.values()) + ". Dis-moi : mets le thème Lagon, par exemple."
+    cartes.montrer({"id": "themes", "forme": "themes", "titre": "Ses thèmes"})
+    return "Choisis, je l'enfile aussitôt."
+
+def porter(cle):
+    """Il met ce thème : ses yeux, ses fenêtres et ce qui est déjà ouvert. Le mode rebelle garde le sien."""
+    if cle not in THEMES:
+        return None
+    memoire.regler("tenue", cle)
+    envoyer_reglages()
+    faire_un_pas("theme")
+    if cerveau.rebelle():
+        return f"C'est noté. En mode rebelle je garde ma tenue, tu verras {tenues.TENUES[cle].nom} en mode normal."
+    ilot.habiller()
+    return THEMES[cle][0]
 
 def choisir_voix(cle):
     if cle == "telecharger" and timbre.a_telecharger():
@@ -984,10 +1169,19 @@ def choisir_voix(cle):
         phrase = parler_loupiot(not langue.active())
         montrer_voix()
         return phrase
+    if cle == "effets":
+        return montrer_effets()
+    if cle == "toutes":
+        return montrer_voix()
+    if cle.removeprefix("effet-") in EFFETS:
+        phrase = choisir_effet(cle.removeprefix("effet-"))
+        montrer_effets()
+        return phrase
     if cle and cle not in timbre.presentes():
         return "Cette voix n'est plus sur ce PC."
     memoire.regler("timbre", cle)
     montrer_voix()
+    faire_un_pas("voix")
     return C_EST_MOI
 
 def changer_de_voix(mot):
@@ -1062,7 +1256,7 @@ PAS_TELEPHONE = {
     "telephone": (2, "Installe Tailscale sur ton téléphone", "1. Vise ce carré avec l'appareil photo et installe l'application Tailscale.\n2. Ouvre-la, touche « Get Started » et accepte le réseau privé (VPN).\n"
                   "3. Connecte-toi (« Log in » ou « Sign in »), avec le même compte que sur ce PC.", "https://tailscale.com/download", []),
     "allumer": (2, "Allume Tailscale sur ton téléphone", "Ton téléphone est sur ton réseau, mais il est éteint ou déconnecté.\n\nOuvre l'application Tailscale dessus et active l'interrupteur, en haut.", None, []),
-    "chiffrer": (3, "Pour me parler à la voix", "Facultatif. Ton téléphone n'ouvre son micro qu'à une adresse chiffrée.\n\nSur la page de Tailscale, descends à « HTTPS Certificates », clique sur « Enable HTTPS » et valide. Le bouton dira ensuite « Disable HTTPS » : n'y touche plus.\n\n"
+    "chiffrer": (3, "Pour me parler à la voix", "Facultatif. Ton téléphone n'ouvre son micro, et ne me laisse te prévenir, qu'à une adresse chiffrée.\n\nSur la page de Tailscale, descends à « HTTPS Certificates », clique sur « Enable HTTPS » et valide. Le bouton dira ensuite « Disable HTTPS » : n'y touche plus.\n\n"
                  "Le nom de ce PC, « {pc} », devient alors public, avec celui de ton réseau. Rien d'autre.", None, [("Ouvrir la page", PAGE_HTTPS), ("Continuer sans le micro", None)]),
     "preparer": (3, "Je prépare ton adresse chiffrée", "HTTPS est activé chez Tailscale : le nom de ce PC, « {pc} », devient public, avec celui de ton réseau. Rien d'autre.\n\nUne petite minute, seulement la première fois.", None, []),
     "viser": (4, "{nom} sur ton téléphone", "1. Tailscale allumé sur ton téléphone, vise ce carré avec l'appareil photo.\n2. iPhone : dans Safari, touche Partager, puis « Sur l'écran d'accueil ».\nAndroid : dans Chrome, touche les trois points, puis « Installer et créer un raccourci ».\n\nSeuls les téléphones de ton compte Tailscale peuvent entrer.", "", [])}
@@ -1081,6 +1275,25 @@ def ouvrir_telephone():
     if not telephone_ouvert.is_set():
         telephone_ouvert.set()
         threading.Thread(target=telephone.servir, args=(lambda: {"humeur": ilot.choisir(time.monotonic(), "", False)[0], "micro": micro_actif}, lambda: cartes.montree, entendre_telephone), daemon=True).start()
+
+_TEL = r"(?:mon |le |l')(?:i ?phone|telephone|portable|smartphone)"
+AVIS = re.compile(rf"(?:(?P<non>arrete de me (?:prevenir|avertir)|(?:ne )?me previens plus|ne m'avertis plus)|(?:(?:est ce que )?tu (?:peux|pourrais) )?(?:me )?(?:previens|avertis|prevenir|avertir)(?: moi)?)(?: aussi)? sur {_TEL}"
+                  rf"|(?:(?P<non2>(?:coupe|desactive|enleve|retire|arrete|plus de)(?: moi)?)|(?:active|mets|allume|envoie|branche)(?: moi)?|je (?:veux|voudrais)(?: recevoir| avoir)?)? ?(?:les |des |mes |tes |de )?(?:notifications?|notifs?|alertes?) (?:sur|de|du) {_TEL}")
+PAS_AVIS = ["Ouvre-moi sur ton téléphone.", "Touche le bouton +, en bas à gauche.", "Touche « Me prévenir », puis « Autoriser ».", "Quitte l'application : je t'envoie un essai."]
+
+def avis_telephone(non):
+    """Les notifications du téléphone : lui seul peut les autoriser, depuis son téléphone ; ici, on l'y guide ou on les coupe."""
+    if non:
+        notifier.desabonner()
+        return "D'accord, je ne te préviens plus sur ton téléphone."
+    if notifier.abonne() and memoire.reglage("prive") == "oui":
+        return "En mode privé, rien ne part, même pas un signal vide. Je te préviendrai de nouveau en mode connecté."
+    if notifier.abonne():
+        return "Je te préviens déjà sur ton téléphone, même quand je n'y suis pas ouverte."
+    if not telephone.SUR:
+        return "Il me faut d'abord une adresse chiffrée. Dis « branche mon téléphone », et fais l'étape HTTPS."
+    cartes.montrer({"id": "avis", "forme": "etapes", "titre": "Me laisser te prévenir", "etapes": PAS_AVIS})
+    return "Ton téléphone veut que ce soit toi qui l'autorises. Ouvre-moi dessus, touche le plus, puis « Me prévenir »."
 
 def brancher_telephone():
     """Pas à pas, chacun avec son propre compte Tailscale : la carte avance toute seule dès qu'une étape est faite."""
@@ -1111,6 +1324,7 @@ def debrancher_telephone():
     global guide_telephone
     guide_telephone = None
     coffre.garder("telephone", "non")
+    notifier.desabonner()
 
 def nouvelles(theme=""):
     if memoire.reglage("prive") == "oui":
@@ -1168,6 +1382,9 @@ def geste_carte(geste):
     quoi = geste.get("geste")
     if quoi in ("ouverte", "fermee"):
         ilot.carte(quoi == "ouverte", geste.get("avalee", False), not geste.get("muette"))
+        if quoi == "fermee" and not geste.get("remplacee") and apres_bonjour.is_set():  # sa toute première liste est refermée : la suite
+            apres_bonjour.clear()
+            montrer_premiers_pas()
     elif quoi == "tele":
         en_fond(tele.video, geste.get("id"))
     elif quoi == "secret":
@@ -1181,14 +1398,36 @@ def geste_carte(geste):
         accord.repondre("oui" if geste["oui"] else "non", "Texte")
         if geste["oui"]:
             ilot.reagir("clin", 1)
-    elif quoi in ("micro", "voix", "vue", "bruits", "loupiot"):
+    elif quoi in ("micro", "voix", "vue", "bruits", "loupiot", "suivre", "danse"):
         basculer(quoi)
     elif quoi == "comptes":
         montrer_comptes()
+    elif quoi == "cerveau":
+        montrer_cerveau()
+    elif quoi == "cerveau fermé":
+        cerveau.voir = None
     elif quoi == "son":
         montrer_son()
     elif quoi == "timbre":
         montrer_voix()
+    elif quoi == "rebelle":
+        en_fond(lambda: mode_rebelle("mode normal" if memoire.reglage("rebelle") == "oui" else "mode rebelle"))
+    elif quoi == "curseurs":
+        en_fond(montrer_les_curseurs)
+    elif quoi == "themes":
+        montrer_themes()
+    elif quoi == "reglages":
+        montrer_reglages()
+    elif quoi == "pas":
+        montrer_premiers_pas()
+    elif quoi == "guide":
+        montrer_guide()
+    elif quoi == "ebauche":
+        cartes.envoyer(ebauche=str(geste.get("texte"))[:200])
+    elif quoi == "posee":
+        faire_un_pas("ranger")
+    elif quoi == "tenue":
+        en_fond(lambda: porter(geste.get("nom")) and None)  # un clic se voit : il n'a rien besoin de dire
     elif quoi == "probleme":
         en_fond(signaler)
     elif quoi == "telephone":
@@ -1215,6 +1454,8 @@ def geste_carte(geste):
     elif quoi == "minuteur fini":
         ilot.reagir("alerte", 3)
         en_fond(lambda: "C'est fini, tu as bien travaillé. Fais une pause." if geste.get("titre") == "Concentration" else "Le minuteur est terminé.")
+
+apres_bonjour = threading.Event()  # la première rencontre : ses premiers pas attendent que la liste des micros ou des voix soit refermée
 
 cartes = Affichage(geste_carte)
 cartes.discret = distant
@@ -1246,6 +1487,12 @@ def basculer(quoi):
         return
     elif quoi == "bruits":
         memoire.regler("bruits", "oui" if memoire.reglage("bruits") == "non" else "non")
+    elif quoi == "danse":
+        memoire.regler("danse", "oui" if memoire.reglage("danse") == "non" else "non")
+        danseur.actualiser(silence=memoire.reglage("danse") == "non")
+    elif quoi == "suivre":
+        ilot.suivre_souris = not ilot.suivre_souris
+        memoire.regler("suivre_souris", "oui" if ilot.suivre_souris else "non")
     else:
         vision_active = not vision_active
     accorder_bruits()
@@ -1265,9 +1512,57 @@ def thread_bruits():
     while True:
         try:
             accorder_bruits()
+            danseur.actualiser(silence=memoire.reglage("danse") == "non" or verrou_voix.locked() or son_windows.en_appel())
         except Exception as e:
             print("Bruits :", type(e).__name__, e)
         time.sleep(2)
+
+danseur = danse.Danse(sortie.morceaux)  # ses yeux dansent sur ce que joue le PC
+ilot.danse = danseur.lire
+
+DANSER = re.compile(r"(?P<non>(?:arrete(?: toi)? de|ne) danser?(?: plus)?(?: sur (?:la|ma) musique)?|plus de danse)|(?:tu (?:peux|sais) )?(?:re)?danser?(?: (?:sur (?:la|ma) musique|avec moi|encore))?|remets toi a danser")
+
+def danser(mot):
+    """« Danse », « arrête de danser ». None si ce n'est pas la demande."""
+    if not (m := DANSER.fullmatch(mot)):
+        return None
+    memoire.regler("danse", "non" if m["non"] else "oui")
+    danseur.actualiser(silence=bool(m["non"]))
+    envoyer_reglages()
+    return "D'accord, je ne bouge plus." if m["non"] else "Mets de la musique, je te suis."
+
+# --- Le carnet de jeu (parties.py)
+
+partie = ""  # le programme du jeu lancé, ou du dernier
+
+def nom_du_jeu(programme):
+    court = re.sub(r"\.exe$", "", programme or "", flags=re.I).lower()
+    return parties.nom(programme, next((titre for _, p, titre in bureau.ouvertes() if p.lower() == court), "")) if programme else None
+
+def carnet_de_jeu(ordre):
+    if not parties.concerne(ordre):
+        return None
+    lance = initiative.jeux.en_cours()
+    return parties.commander(ordre, nom_du_jeu(lance), nom_du_jeu(partie))
+
+def suivre_la_partie():
+    """Un jeu vient de s'ouvrir : vingt-cinq secondes après, le temps qu'il charge, il dit ce qui était noté pour lui. Une fois par lancement."""
+    global partie, carte_gardee
+    if carte_gardee and not initiative.presence()[1]:
+        carte, carte_gardee = carte_gardee, None
+        cartes.montrer(carte)
+    lance, avant = initiative.jeux.en_cours(), suivre_la_partie.lance
+    suivre_la_partie.lance = lance
+    if lance and lance != avant:
+        partie = lance
+        def rappeler():
+            if initiative.jeux.en_cours() == lance and (phrase := parties.rappel(nom_du_jeu(lance), lancement=True)):
+                ilot.reagir("coup d'oeil", 1.5, bruit=False)
+                parler(phrase)
+        minuterie = threading.Timer(25, rappeler)
+        minuterie.daemon = True
+        minuterie.start()
+suivre_la_partie.lance = None
 
 DEMARRAGE = os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Loupiot.lnk")
 
@@ -1286,11 +1581,116 @@ def basculer_demarrage():
     envoyer_reglages()
 
 def envoyer_reglages():
-    cartes.envoyer(reglages={"micro": micro_actif, "voix": parler_actif, "vue": vision_active, "demarrage": os.path.exists(DEMARRAGE), "bruits": memoire.reglage("bruits") != "non", "loupiot": langue.active(), "volume": bruits.volume, "gain": bruits.gain, "sortie": sortie_ouverte, "touche": f"Ctrl+Alt+{TOUCHES['micro']}" if TOUCHES["micro"] else ""})
+    cartes.envoyer(reglages=etat_des_reglages())
+
+def etat_des_reglages():
+    return {"micro": micro_actif, "tenue": memoire.reglage("tenue"), "rebelle": cerveau.rebelle_ouvert() and memoire.reglage("rebelle") == "oui", "voix": parler_actif, "vue": vision_active, "demarrage": os.path.exists(DEMARRAGE), "bruits": memoire.reglage("bruits") != "non", "loupiot": langue.active(), "volume": bruits.volume, "gain": bruits.gain, "sortie": sortie_ouverte, "touche": f"Ctrl+Alt+{TOUCHES['micro']}" if TOUCHES["micro"] else "",
+            "suivre": ilot.suivre_souris, "danse": memoire.reglage("danse") != "non", "prenom": profil.personnaliser("Untel")}
 
 mains_discretes = False  # ce qu'elles font a été demandé au téléphone ; les curseurs travaillent chacun dans leur fil, qui ne le sait pas
 mains_pc = controle.Controle(lambda question: accord.demander(question, vocal=True), lambda liste: cartes.envoyer(curseurs=liste, **{"muette": True} if mains_discretes else {}),
-                             lambda phrase: repondre(phrase) if distant() else threading.Thread(target=parler, args=(phrase,), daemon=True).start())  # elle parle pendant que Colibrì démarre
+                             lambda phrase: repondre(phrase) if distant() else threading.Thread(target=parler, args=(phrase,), daemon=True).start(),  # elle parle pendant que Colibrì démarre
+                             lambda liste: cartes.envoyer(numeros=liste))
+bureau.curseurs = lambda points: cartes.envoyer(curseurs=[dict(id=k, x=x, y=y, clic=clic, texte="") for k, (x, y, clic) in enumerate(points, 1)])  # ils attrapent les fenêtres qu'il déplace
+
+def geste_direct(ordre):
+    """« clique sur Fichier », « descends », « écris bonjour ici », « le 12 » : ses curseurs le font tout de suite, sans cerveau et sans rien envoyer (toucher.py). None si ce n'en est pas un."""
+    gestes = toucher.comprendre(ordre, mains_pc.numeros_affiches())
+    return None if not gestes or bureau.comprendre(ordre) else gestes
+
+CURSEURS = re.compile(r"(?:(?:montre|fais voir|affiche|sors|fais sortir|utilise|essaie|teste|ou sont|c'est quoi|a quoi servent|comment (?:marchent|fonctionnent|on utilise|utiliser))(?: moi)? )?(?:tes |les |le |ton )?(?:multi ?)?curseurs?"
+                      r"|(?:fais(?: moi)? )?(?:une )?(?:demo|demonstration) (?:de |des )?(?:tes |les )?(?:multi ?)?curseurs?")
+
+def ecrire_a_claude(message):
+    """« Dis à Claude Code qu'il peut continuer » (instructions.py) : son curseur dépose le message dans l'application de Claude, après un oui."""
+    global mains_discretes
+    with mains:
+        mains_discretes = distant()
+        try:
+            return mains_pc.ecrire_a_claude(message)
+        finally:
+            repos()
+
+def montrer_les_curseurs():
+    """« Montre tes curseurs » : ils sortent de ses yeux, font un tour à l'écran et rentrent. Rien n'est cliqué."""
+    if distant():
+        return "Ils se montrent sur l'écran du PC. D'ici, touche le plus, puis « Voir l'écran du PC »."
+    if initiative.presence()[1]:
+        return "Pas pendant ton jeu. Redemande-moi après."
+    g, h, d, b = win32api.GetMonitorInfo(win32api.MonitorFromPoint(win32api.GetCursorPos(), 2))["Monitor"]  # 2 : l'écran le plus proche de sa souris
+    rayon = min(d - g, b - h) // 5
+    ronde = lambda tour, clic: [dict(id=k + 1, x=int((g + d) / 2 + rayon * math.sin(math.tau * (k + tour) / 3)), y=int((h + b) / 2 - rayon * math.cos(math.tau * (k + tour) / 3)), clic=clic, texte="") for k in range(3)]
+    for tour in range(4):
+        cartes.envoyer(curseurs=ronde(tour, tour == 3))  # la petite onde du clic, à la fin, pour de faux
+        time.sleep(.4)
+    cartes.envoyer(curseurs=[])
+    faire_un_pas("curseurs")
+    return "Voilà mes trois curseurs. Dis par exemple : clique sur Fichier, montre les numéros, ou coche le lait et le pain."
+
+RESUME = "Dis ce que ces pages apprennent sur le sujet demandé, en trois à cinq phrases courtes et simples, pour être écouté. Seulement ce qui est écrit dedans. Laisse de côté celles qui parlent d'autre chose, et ne parle jamais des pages elles-mêmes. Ni liste, ni titre."
+
+VRAI_TITRE = "On te donne le nom d'un jeu vidéo, tel qu'une oreille française l'a écrit. Réponds seulement par son vrai titre, comme dans la boutique. Si ce n'est pas un jeu vidéo, réponds seulement NON."
+
+def vrai_titre(quoi):
+    """« Baldeur guette trois » : l'oreille écrit mal les noms anglais. Le cerveau propose le vrai titre, et c'est la boutique qui dit s'il existe. Vide s'il n'en voit pas, ou s'il propose un jeu qui ne sonne pas pareil."""
+    try:
+        titre = cerveau.rediger(VRAI_TITRE, quoi, 30, longueur=40).strip().split("\n")[0].strip(" .\"«»*")
+    except (RuntimeError, OSError, ValueError):
+        return ""
+    proche = difflib.SequenceMatcher(None, oreille.cle(quoi), oreille.cle(titre)).ratio()
+    return titre if normaliser(titre) not in ("non", normaliser(quoi)) and len(titre) < 80 and proche > .5 else ""
+
+carte_gardee = None  # les liens trouvés pendant un jeu : une carte passerait devant, elle attend la fin de la partie
+
+def montrer_les_liens(titre, liens):
+    """Vrai s'il joue : les liens s'afficheront après (suivre_la_partie)."""
+    global carte_gardee
+    carte = {"id": "recherche", "forme": "liens", "titre": titre, "liens": liens}
+    if initiative.presence()[1] and not distant():
+        carte_gardee = carte
+        return True
+    cartes.montrer(carte)
+    return False
+
+def rechercher(genre, quoi):
+    """Pendant qu'il fait autre chose (recherches.py). Le résultat s'affiche avec ses liens, et son téléphone le prévient s'il n'est plus là."""
+    try:
+        trouve = recherches.sujet(quoi) if genre == "sujet" else recherches.prix(quoi) if genre != "objet" else None
+        if not trouve and genre in ("jeu", "prix") and (titre := vrai_titre(quoi)):
+            trouve = recherches.prix(titre)
+    except (OSError, ValueError, KeyError) as e:
+        print("Recherche :", type(e).__name__)
+        return f"Je n'ai pas réussi à chercher {quoi}. Réessaie dans un moment."
+    if not trouve and genre == "sujet":
+        return f"Je n'ai rien trouvé sur {quoi}."
+    if not trouve and genre == "jeu":
+        return f"Je n'ai pas trouvé {quoi} dans les boutiques de jeux PC. Il est peut-être gratuit, ou seulement sur console."
+    if not trouve:
+        liens = recherches.comparateurs(quoi)
+        joue = montrer_les_liens("Comparer les prix", liens)
+        if not distant() and not joue:  # une page du navigateur le sortirait de sa partie
+            for lien in liens:
+                os.startfile(lien["lien"])
+        return f"Seul, je ne sais comparer que les jeux PC. Pour {quoi}, " + ("je te mettrai deux comparateurs après ta partie." if joue else "je t'ai mis deux comparateurs." if distant() else "je t'ouvre deux comparateurs.")
+    if genre == "sujet":
+        try:
+            trouve["dit"] = cerveau.rediger(RESUME, f"Sujet demandé : {quoi}\n\n{trouve['texte']}", 40).strip()
+        except (RuntimeError, OSError, ValueError):
+            trouve["dit"] = trouve["texte"].split(" : ", 1)[1][:400].rsplit(".", 1)[0] + "."
+    joue = montrer_les_liens(trouve["titre"], trouve["liens"])
+    prevenir_au_loin(trouve["dit"])
+    return trouve["dit"] + " Tu auras les liens après ta partie." * joue
+
+def toucher_la_fenetre(gestes):
+    global mains_discretes
+    with mains:
+        mains_discretes = distant()
+        maj_statut("Travail sur le PC en cours...")
+        faire_un_pas("curseurs")
+        try:
+            return mains_pc.toucher(gestes)
+        finally:
+            repos()
 
 def a_la_main(ordre):
     """La tâche à faire dans une fenêtre, ou None. Chez les autres, ses mains ne servent que dans Spotify, s'il est nommé ou installé."""
@@ -1333,6 +1733,8 @@ def changer_affichage(quoi):
     return None
 
 def agir_avec_les_mains(action):
+    if action["type"] == "message" and instructions.est_claude(action.get("contact"), memoire.perso()):  # Claude n'est pas un ami de Discord
+        return ecrire_a_claude(str(action.get("texte")))
     with mains:
         return charger_skills().agir(action, premier_plan, accord.demander)
 
@@ -1348,6 +1750,7 @@ LONGUES = {"message": agir_avec_les_mains, "lire_messages": agir_avec_les_mains,
            "meteo": lambda action: meteo.dire(str(action.get("texte") or ""), jours_d_ici(action.get("date"))),
            "verifier": verifier}
 # Ce qu'il dit en attendant un travail un peu long, quand le jugement n'a rien dit d'autre.
+AVEUGLE = "Pendant que tu joues, je ne peux pas regarder ton écran : ton jeu prend toute la carte graphique, et ton écran ne part jamais en ligne. Redemande-moi quand tu auras fini."
 PATIENTER = {"montrer": "Je te prépare ça.", "regarder": "Je regarde.", "verifier": "Je vérifie sur les sites officiels.", "nouveautes": "Je lis les nouvelles.", "meteo": "", "mails": "Je regarde tes mails."}
 
 REPONSES = {"regarder", "montrer", "nouveautes", "mails", "meteo", "verifier"}  # ce sont des réponses, sans effet sur le PC : elles s'oublient s'il se reprend
@@ -1396,7 +1799,7 @@ def comprendre(ordre, source, arret=None):
     texte = jugement.situation(ordre, {**contexte, "echanges": memoire.echanges_sur_place(datetime.now())})
     prive = image or source == "Courrier" or memoire.SECRET.search(ordre)
     leger = None if prive else jugement.situation(ordre, {"moment": memoire.moment(datetime.now()), "echanges": [ligne for q, r in secours.echanges for ligne in (("Untel", q), ("JARVIS", r))]})
-    cerveau.a_la_volee, cerveau.deja_dit = preparer_voix(ordre) if parler_actif and timbre.choisie() else lambda _: None, lambda: avance and avance[0]
+    cerveau.a_la_volee, cerveau.deja_dit = preparer_voix(ordre) if parler_actif and timbre.choisie() else lambda _: None, lambda: avance
     try:
         return cerveau.sur_place(texte, ordre, leger, image, arret)
     except (RuntimeError, ValueError) as e:
@@ -1405,8 +1808,8 @@ def comprendre(ordre, source, arret=None):
 
 def traiter_sans_claude(ordre, a_voix_haute):
     """En cas de danger, une phrase sûre. Sinon l'ancien tri du modèle local."""
-    if not jugement.secours(ordre) and initiative.presence()[1]:  # inutile d'attendre encore un modèle qui n'a pas la place de répondre
-        repondre("Ton jeu occupe toute la carte graphique, je n'arrive pas à réfléchir. " + ("Le secours en ligne ne répond pas non plus." if secours.pret() else "Dis « mes comptes » pour brancher le secours en ligne, gratuit."), ordre, a_voix_haute)
+    if not jugement.secours(ordre) and initiative.carte_prise():  # inutile d'attendre encore un modèle qui n'a pas la place de répondre
+        repondre("Ton jeu occupe toute la carte graphique, je n'arrive pas à réfléchir. " + ("Il y a un code ou un numéro privé dans ta phrase, je ne l'envoie pas au secours en ligne." if secours.pret() and memoire.SECRET.search(ordre) else "Le secours en ligne ne répond pas non plus." if secours.pret() else "Dis « mes comptes » pour brancher le secours en ligne, gratuit."), ordre, a_voix_haute)
         return
     reponse = jugement.secours(ordre) or charger_skills().trier(ordre, premier_plan, accord.demander)
     si_repris()
@@ -1462,6 +1865,9 @@ def traiter(ordre, source):
     if any(a["type"] == "concentration" for a in avis["actions"]):
         repondre(se_concentrer(), ordre, a_voix_haute)
         return
+    if vision_active and any(a["type"] == "regarder" for a in avis["actions"]) and not cerveau.peut_voir():
+        repondre(AVEUGLE, ordre, a_voix_haute)  # tout de suite : le modèle se chargerait par-dessus le jeu, pour ne rien répondre au bout d'une minute et demie
+        return
     longues = [{**a, "demande": ordre} for a in avis["actions"] if a["type"] in LONGUES]
     faites = [charger_skills().agir({**a, "demande": ordre}, premier_plan, accord.demander) for a in avis["actions"] if a["type"] not in LONGUES]
     if any(a["type"] == "capture" for a in avis["actions"]):
@@ -1502,6 +1908,11 @@ def afficher(texte, duree=9):
     time.sleep(duree)
     ilot.parle(None)
 
+def prevenir_au_loin(texte):
+    """Il n'est plus devant le PC : son téléphone le prévient, même application fermée, s'il l'a demandé (notifier.py)."""
+    if not initiative.presence()[0]:
+        threading.Thread(target=telephone.prevenir, args=(texte,), daemon=True).start()
+
 def annoncer(genre, texte):
     """JARVIS parle de lui-même. Un refus dans la minute et demie qui suit est retenu."""
     global derniere_annonce
@@ -1519,6 +1930,8 @@ def annoncer(genre, texte):
         except (RuntimeError, OSError) as e:
             print("Mise en mots impossible :", type(e).__name__)
     ilot.reagir("alerte", 3)
+    if genre not in ("briefing", "bilan"):
+        prevenir_au_loin(texte)
     initiative.proposer(genre)
     debut = time.monotonic()
     derniere_annonce = (genre, debut)
@@ -1552,6 +1965,7 @@ def thread_initiative():
             if jouait and not joue:
                 threading.Thread(target=cerveau.reprendre, daemon=True).start()
             jouait = joue
+            suivre_la_partie()
             if cerveau.colibri.veiller() and not joue:
                 threading.Thread(target=cerveau.preparer_local, daemon=True).start()
             veille_interdite = initiative.reveil_proche(datetime.now())
@@ -1630,7 +2044,7 @@ TOUCHES = {"fenetre": "J", "micro": "M"}
 
 def capacites():
     return ["« Rappelle-moi demain à 10 h d'appeler le garage »", "« Réveille-moi à 7 h »", "« Quel temps fera-t-il demain ? »", "« Quel est le délai pour contester une amende ? »", "« Ouvre YouTube », « cherche une recette de crêpes »",
-            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Mets Discord sur l'autre écran », « ferme Discord »", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Parle plus fort », « parle moins fort »", "« Parle loupiot » : des petits bruits, et des mots seulement quand il en faut", "« Ne me dérange pas pendant une heure »",
+            "« Écris-moi une lettre pour résilier mon assurance »", "« Regarde mon écran, c'est quoi cette erreur ? »", "« Mes comptes » : brancher tes mails, ton agenda", "« Mets Discord sur l'autre écran », « ferme Discord »", "« Clique sur Fichier », « montre les numéros » : mes curseurs", "« Trouve-moi le meilleur prix de Hades », « renseigne-toi sur les volcans »", "« Change de voix » : j'en ai plusieurs, écoute-les", "« Parle plus fort », « parle moins fort »", "« Parle loupiot » : des petits bruits, et des mots seulement quand il en faut", "« Ne me dérange pas pendant une heure »",
             "« Coupe ton micro », « ferme-toi »" + (f", ou Ctrl + Alt + {TOUCHES['micro']}" if TOUCHES["micro"] else ""), "Tout le reste : « ouvre le guide »"]
 
 def guide():
@@ -1641,12 +2055,63 @@ def guide():
     for bloc in re.split(r"\n\s*\n", "\n".join(lignes)):
         titre, *suite = bloc.strip("\n").split("\n")
         if suite and titre == titre.upper():
-            sections.append({"titre": titre, "lignes": [(re.split(r"\s{2,}", l.strip(), maxsplit=1) + [""])[:2] for l in suite if l.strip()]})
+            sections.append({"titre": titre, "lignes": [[*(ligne := (re.split(r"\s{2,}", l.strip(), maxsplit=1) + [""])[:2]), a_dire(ligne[0])] for l in suite if l.strip()]})
     return sections
+
+# Dans le guide, ce qui n'est pas une phrase à lui dire : une explication, une touche, une marque
+EXPLIQUE = re.compile(r"Ctrl|…|, «|^(?:Un message|Jamais|Sa mémoire|Copie|Revenir|Avec tes|Pendant|Quand|Pour |Outlook|LG|Philips|WiZ|Govee|Une? |Il |En appel|La nuit|Le |Les |La |Son |Ses |Reparle|Écris-lui|Tire |Jamais|Stop ou)|trois fois")
+
+def a_dire(commande):
+    """Les phrases de cette ligne du guide que l'on peut lui dire telles quelles."""
+    return [] if EXPLIQUE.search(commande) else [dit.strip(" «»\u00a0") for dit in commande.split(" / ")]
+
+def montrer_guide():
+    cartes.montrer({"id": "guide", "forme": "guide", "titre": "Ce que tu peux me dire", "sections": guide()})
 
 BRUITS = re.compile(r"(?:(?P<non>coupe|arrete|enleve|eteins|desactive|vire|plus de|sans|je ne veux plus|je veux plus|arrete de faire)|remets|rallume|active|reactive|rends moi|remettre|je veux) (?:moi )?(?:de |tous )?(?:tes|les|ces|des|de)? ?(?:petits? )?(?:bruits?|bruitages?|effets? sonores?|sons? de (?:l'interface|tes yeux|tes fenetres))")
 
 SUIVRE = re.compile(r"(?P<non>(?:ne me suis|me suis) (?:plus|pas)|arrete de (?:me |m'|)?(?:suivre|bouger)(?: (?:partout|ma souris))?|reste (?:sur (?:l'|mon )?ecran principal|la|sur place|ou tu es))|suis (?:moi|ma souris)(?: partout| d'un ecran a l'autre| sur (?:mes|les) (?:deux )?ecrans)?")
+
+_CARTE = r"(?:(?:(?:la|ma|ta) )?(?:carte (?:graphique|video)|vram)|(?:(?:le|mon|ton) )?gpu)"
+LIBERER = re.compile(rf"libere[rz]?(?: moi)? (?:{_CARTE}|(?:la |ma |ta )?(?:carte|memoire(?: (?:de )?{_CARTE}| video| graphique)?))|(?:libere[rz]?|fais|faire)(?: moi)? de la place (?:sur|dans) {_CARTE}"
+                     rf"|(?:rends?|rendre|laisse[rz]?|lache[rz]?|vide[rz]?|decharge[rz]?|degage[rz]?)(?: moi)? {_CARTE}(?: (?:a|pour) (?:mon|le) jeu)?"
+                     rf"|(?:arrete[rz]? d'utiliser|n'utilise plus|(?:enleve|retire|sors|vire)[rz]?(?: toi)?(?: (?:tous )?(?:les|tes) (?:autres )?cerveaux| ton cerveau)? de) (?:{_CARTE}|(?:la|ma) carte)")
+REPRENDRE = re.compile(rf"(?:(?:re)?(?:prends?|prendre|utilise[rz]?)|recupere[rz]?|recharge[rz]?|(?:reviens?|revenir|retourne[rz]?|remets? toi) sur|arrete[rz]? de liberer|ne libere plus) {_CARTE}"
+                       rf"|(?:re(?:charge|veille|lance|active)|rallume|remets?)[rz]? ton cerveau(?: sur (?:{_CARTE}|(?:la|ma) carte))?")
+REVENIR = re.compile(rf"{langue.NORMAL}|{langue.REVIENS} comme (?:avant|d'habitude)|(?:reprends?|reprendre|reviens? sur|revenir sur) (?:(?:la|ma) carte|ta place)")
+
+def rendre_la_carte():
+    """« Libère la carte graphique » : tous les cerveaux s'en vont, pas seulement le sien."""
+    global carte_rendue
+    carte_rendue = time.monotonic()
+    try:
+        partis, restent = cerveau.vider_la_carte()
+    except (OSError, ValueError, KeyError) as e:
+        print("Carte graphique :", type(e).__name__)
+        return "Je n'arrive pas à voir ce qui occupe ta carte. Redemande-moi dans un instant."
+    gigas = round(sum(partis.values()) / 1024)
+    gagne = f"ta carte récupère {gigas} giga{'s' * (gigas > 1)}" if gigas else ""
+    if restent:
+        return (f"T{gagne[1:]}, mais un cerveau y travaille encore" if gagne else "Un cerveau travaille encore sur ta carte") + ". Il partira dès qu'il aura fini."
+    if not partis:
+        return "Il n'y a déjà plus aucun cerveau sur ta carte."
+    return "C'est fait" + f", {gagne}" * bool(gagne) + ". Je la reprends " + ("à ta première question, quand tu auras fini." if initiative.carte_prise() else "à ta prochaine question.")
+
+def reprendre_la_carte():
+    """Le contraire : son cerveau revient sans attendre la prochaine question. Jamais pendant un jeu ou un film."""
+    if initiative.carte_prise():
+        return "Tant que tu joues ou que tu es en plein écran, je laisse la carte libre" + " et je réponds en ligne" * secours.pret() + ". Je la reprends à ta première question après."
+    if cerveau.sur_la_carte():
+        return "C'est déjà fait, mon cerveau est sur ta carte."
+    en_fond(_recharger)
+    return "Je reprends la carte, donne-moi une dizaine de secondes."
+
+def _recharger():
+    global carte_rendue
+    if not cerveau.recharger():
+        return "Je n'arrive pas à reprendre la carte. Redemande-moi dans un instant."
+    carte_rendue = -1e9
+    return "C'est bon, j'ai repris la carte."
 
 def quotidien(mot, ordre):
     """Les petits ordres de tous les jours, compris sans modèle. None : ce n'en est pas un."""
@@ -1654,6 +2119,11 @@ def quotidien(mot, ordre):
         ilot.suivre_souris = not m["non"]
         memoire.regler("suivre_souris", "non" if m["non"] else "oui")
         return "D'accord, je reste sur l'écran principal." if m["non"] else "Je te suis d'un écran à l'autre."
+    dits = tournures.nettoyer(ordre)
+    if any(LIBERER.fullmatch(dit) for dit in dits):
+        return rendre_la_carte()
+    if any(REPRENDRE.fullmatch(dit) for dit in dits) or any(REVENIR.fullmatch(dit) for dit in dits) and time.monotonic() - carte_rendue < (600 if langue.active() else 14400) and not cerveau.sur_la_carte():
+        return reprendre_la_carte()
     if re.fullmatch(r"(?:tu peux |peux tu )?(?:repete[rz]?|redis(?: moi ca| le)?|redire)(?: s'il te plait)?|tu as dit quoi|qu'est ce que tu as dit", mot) or dernier_air and langue.TRADUIS.fullmatch(mot):
         return langue.Dit(parole or "Je n'ai encore rien dit.")  # avec des mots : c'est ainsi qu'il apprend ce que veut dire un petit bruit
     if (voulu := langue.demande(ordre)) is not None and (voulu or langue.active()):
@@ -1665,8 +2135,10 @@ def quotidien(mot, ordre):
         return "Oui, je suis là."
     if re.fullmatch(r"s'il (?:te|vous) plait", mot):
         return "Oui ?"
+    if m := next(filter(None, map(AVIS.fullmatch, dits)), None):
+        return avis_telephone(m["non"] or m["non2"])
     if mot in ("aide", "tes commandes", "ouvre le guide", "ouvre la liste des commandes", "le guide", "montre le guide"):
-        cartes.montrer({"id": "guide", "forme": "guide", "titre": "Ce que tu peux me dire", "sections": guide()})
+        montrer_guide()
         return "Voilà tout ce que tu peux me dire."
     if mot in ("ouvre le tableau de bord", "ouvre gaming guard", "tableau de bord", "comment va le pc", "comment va mon pc"):
         cartes.montrer({"id": "pc", "forme": "jauges", "titre": "Ton PC"})
@@ -1679,9 +2151,6 @@ def quotidien(mot, ordre):
                 gros[p.info["name"].removesuffix(".exe")] = gros.get(p.info["name"].removesuffix(".exe"), 0) + p.info["memory_info"].rss
         noms = " et ".join(sorted(gros, key=gros.get, reverse=True)[:2])
         return f"Processeur à {psutil.cpu_percent(.5):.0f} pour cent, mémoire à {memoire_vive:.0f}. Les plus gourmands sont {noms}. " + ("Ferme ce dont tu ne te sers pas, ça ira mieux." if memoire_vive > 75 else "Si ça continue, un redémarrage aide souvent.")
-    if mot in ("libere la carte graphique", "libere ta memoire", "libere la memoire"):
-        cerveau.liberer()
-        return "C'est fait. Ma prochaine réponse sera un peu plus lente."
     if m := re.fullmatch(r"(?P<non>pas de |enleve les |arrete les |sans )?(?:lis moi |ajoute )?(?:les )?nouvelles (?:le|du) matin", mot):
         memoire.regler("nouvelles_matin", "non" if m["non"] else "oui")
         return "D'accord, plus de nouvelles le matin." if m["non"] else "D'accord, je te lirai les titres le matin."
@@ -1741,15 +2210,177 @@ def passer_a_colibri():
     if cerveau.modele_local() != cerveau.colibri.NOM:
         memoire.regler("colibri", avant or "secours")
         return "Colibrì n'a pas la place de démarrer : ferme un jeu ou quelques programmes, puis redemande-moi. Je garde Qwen."
-    memoire.regler("nemotron", "non"), memoire.regler("claude", "non")
+    memoire.regler("nemotron", "non"), memoire.regler("claude", "non"), memoire.regler("rebelle", "non")
+    envoyer_reglages()
     cerveau.preparer_local()
     return "Colibrì est prêt. Tout reste sur ton PC. Pour revenir en arrière, dis : utilise Qwen."
+
+CERVEAU = re.compile(r"(?:(?:je (?:veux|voudrais|peux)|tu peux|on peut) )?(?:re)?(?:montre[rz]?|affiche[rz]?|ouvre|ouvrir|fais voir|voir|regarde[rz]?)(?:[ -]moi)? (?:a l'interieur de |dans )?(?:ton|le|son) cerveau(?: en (?:direct|temps reel))?(?: s'il te plait| stp)?")
+
+def montrer_cerveau():
+    """Son cerveau, vu de l'intérieur : ses vrais neurones, et chaque mot qui les traverse, en direct. Rien n'est mesuré tant que la page est fermée."""
+    try:
+        if not {cerveau.LOCAUX[0], cerveau.REBELLE} & cerveau._installes():
+            return "Cette page montre le grand cerveau. Ton PC utilise le petit, je n'ai pas encore sa carte."
+    except (OSError, ValueError, KeyError):
+        return "Mon cerveau ne répond pas, je ne peux pas te le montrer."
+    cerveau.voir = lambda quoi: cartes.envoyer(cerveau=quoi)
+    cartes.montrer({"id": "cerveau", "forme": "cerveau"})
+    return "Voilà mon cerveau. Pose-moi une question, et regarde-le s'allumer."
+
+QUESTION_REBELLE = "Le mode rebelle est réservé aux adultes. Tu as dix-huit ans ou plus, et tu veux l'ouvrir ?"
+# L'important d'abord : il doit se lire sans faire défiler, avant de cliquer
+CE_QU_IL_EST = """Ce cerveau ne refuse presque rien. Ses réponses ne sont ni filtrées, ni vérifiées : elles peuvent être fausses, choquantes, ou dangereuses à suivre. Il ne fait que parler, sur ton PC. À télécharger une fois : 6,7 Go.
+
+C'est un cerveau public et gratuit : Qwen 3.5, retravaillé et publié chez Hugging Face par darrellbest (licence Apache 2.0). Rien de ce que tu lui dis ne part en ligne. « Supprime le mode rebelle » l'efface."""
+SUPPRIMER_REBELLE = re.compile(r"(?:supprime|desinstalle|efface)[rsz]? (?:le |ton |son )?(?:cerveau (?:du |de ton )?)?mode rebell?e?s?")
+rebelle_en_route, arrivee = threading.Lock(), [0, 0]  # son cerveau qui se télécharge : octets reçus, octets en tout
+
+def etat_du_rebelle():
+    if rebelle_en_route.locked() and arrivee[1]:
+        return f"il arrive, {100 * arrivee[0] // arrivee[1]} %"
+    return "en marche" if memoire.reglage("rebelle") == "oui" and cerveau.rebelle_ouvert() else "éteint" if cerveau.rebelle_ouvert() else "réservé aux adultes"
+
+def ouvrir_le_mode_rebelle():
+    """La première fois : une carte graphique assez grande, un adulte qui dit oui d'un clic, puis le téléchargement."""
+    if not rebelle_en_route.acquire(blocking=False):
+        return f"Il arrive, j'en suis à {100 * arrivee[0] // (arrivee[1] or 1)} pour cent."
+    try:
+        if cerveau.memoire_graphique() < 7500:
+            return "Ce mode demande une carte graphique NVIDIA de 8 gigas. Celle de ton PC ne suffit pas."
+        if not cerveau.rebelle_ouvert():
+            if not accord.demander(QUESTION_REBELLE, CE_QU_IL_EST):  # jamais à la voix : un clic, devant le PC
+                return "D'accord, on reste en mode normal."
+            memoire.regler("rebelle_accepte", "oui")
+        if not cerveau.rebelle_installe():
+            if memoire.reglage("prive") == "oui":
+                return "En mode privé, je ne télécharge rien. Dis « mode connecté », puis redemande-moi."
+            if psutil.disk_usage(os.path.expanduser("~")).free < 9e9:
+                return "Il me faut 9 gigas libres sur ton disque pour le faire venir."
+            repondre("C'est parti. Continue ce que tu fais, je te dis quand il est là.")
+            arrivee[:] = 0, 0
+            cerveau.telecharger_rebelle(lambda recu, tout: arrivee.__setitem__(slice(None), (recu, tout)))
+    except (OSError, ValueError, RuntimeError) as e:
+        print("Mode rebelle :", type(e).__name__, e)
+        return "Le téléchargement s'est coupé. Redis « mode rebelle », il reprendra où il en était."
+    finally:
+        rebelle_en_route.release()
+    return "Le mode rebelle est prêt. Dis « mode rebelle » pour y entrer."
+
+def supprimer_le_mode_rebelle():
+    if not cerveau.rebelle_installe():
+        return "Il n'est pas sur ce PC."
+    if not accord.demander("J'efface le cerveau du mode rebelle ? Il faudra le retélécharger pour y revenir", vocal=True):
+        return "D'accord, je le garde."
+    mode_rebelle("mode normal")
+    memoire.regler("rebelle_accepte", "non")
+    try:
+        cerveau.supprimer_rebelle()
+    except OSError as e:
+        print("Mode rebelle :", type(e).__name__, e)
+        return "Je n'ai pas réussi à l'effacer."
+    return "C'est effacé. Ça libère 6,7 gigas."
+
+# {ce qu'il dit, au son : y entrer ou en sortir}. Aucun autre ordre connu ne sonne d'aussi près (test_rebelle.py).
+REBELLE = {oreille.cle(phrase + "mode rebelle"): entrer for entrer, debuts in ((True, ("", "active le ", "passe en ", "mets-toi en ", "mets le ", "lance le ", "utilise le ")),
+                                                                                  (False, ("quitte le ", "désactive le ", "arrête le ", "sors du ", "enlève le ", "coupe le "))) for phrase in debuts}
+
+def mode_rebelle(mot):
+    """Le même Qwen, sans ses refus : il parle franchement, il n'agit pas. Une phrase à dire, ou None si ce n'est pas le sujet."""
+    if SUPPRIMER_REBELLE.fullmatch(mot):
+        en_fond(supprimer_le_mode_rebelle)
+        return "Un instant."
+    actif, sons = memoire.reglage("rebelle") == "oui", {oreille.cle(dit) for dit in (mot, *tournures.nettoyer(mot))}
+    proche, entrer = max((difflib.SequenceMatcher(None, son, connu).ratio(), sens) for son in sons for connu, sens in REBELLE.items())
+    if proche < (.78 if actif and not entrer else .85) or re.search(r"poubelle|labelle|nouvelle|reveil|\bbelle", mot):  # pour en sortir, on comprend plus large
+        entrer = None
+    if entrer is False or actif and (re.fullmatch(r"(?:(?:re)?passe (?:en )?|(?:re)?mets?(?: toi)? (?:en |le )?)?mode normal", mot) or re.fullmatch(langue.NORMAL, mot)):  # « mode normal » tout seul remet aussi l'humour (memoire.py)
+        if not actif:
+            return "Je suis déjà en mode normal."
+        memoire.regler("rebelle", "non")
+        envoyer_reglages()
+        ilot.passage(False)
+        return "Mode normal. Je redeviens sage."
+    if not entrer:
+        return None
+    if not cerveau.rebelle_ouvert() or not cerveau.rebelle_installe():
+        if distant():
+            return "La première fois, ce mode s'ouvre devant le PC."
+        en_fond(ouvrir_le_mode_rebelle)
+        return "Un instant."
+    quitter_colibri()
+    memoire.regler("nemotron", "non"), memoire.regler("claude", "non"), memoire.regler("rebelle", "oui")
+    envoyer_reglages()
+    if initiative.carte_prise():
+        return "Mode rebelle, dès que ton jeu est fini : là, il n'a pas la place."
+    threading.Thread(target=cerveau.preparer_local, daemon=True).start()
+    ilot.passage(True)
+    return "Mode rebelle. Fini les pincettes, je te parle franchement. Pour revenir en arrière, dis : mode normal."
 
 def quitter_colibri():
     """Il rend sa place, et reste en secours hors jeu."""
     if cerveau.colibri.disponible():
         memoire.regler("colibri", "secours")
         cerveau.colibri.arreter()
+
+# --- Plusieurs demandes dans une phrase (enchainer.py)
+
+def enchainer_la_phrase(source, ordre):
+    """Vrai si la phrase demandait plusieurs choses : elles se feront l'une après l'autre."""
+    global recueil
+    if recherches.comprendre(ordre):  # « … et préviens-moi quand c'est prêt » n'est pas une deuxième demande
+        return False
+    parties = enchainer.couper(ordre, lambda dit: bool(bureau.comprendre(dit)))
+    if parties == [ordre]:
+        return False
+    chaine.clear()
+    chaine.extend((source, oreille.corriger(partie)) for partie in parties)  # « éteint la lumière », au milieu d'une phrase aussi
+    recueil = []
+    memoire.noter_echange("Untel" + memoire.SUR_CE_PC * (not cerveau.fournisseur()), ordre)
+    return True
+
+def finir_la_chaine(source):
+    """Tout est fait, ou il est passé à autre chose : une seule réponse pour la phrase entière."""
+    global recueil
+    dites, recueil = recueil, None
+    if dites and (dit := enchainer.resumer(dites)):
+        ici.distant = source == "Téléphone"
+        repondre(dit, a_voix_haute=source != "Téléphone")
+
+def suivante():
+    """(source, demande, est-ce un morceau de phrase) : la suite de sa phrase, sinon ce qu'il dit de neuf. Une nouvelle demande efface ce qui restait ; une réponse à une question de l'assistant, non."""
+    global morceau_fait
+    source, limite = None, time.monotonic() + 25
+    while recueil is not None:
+        try:
+            neuve = file_ordres.get(timeout=.04)
+            if neuve[0] != "Suite" and not ordres.question_posee() or arrete(normaliser(neuve[1]).strip(" .!?")):
+                chaine.clear()
+                finir_la_chaine(neuve[0])
+            return *neuve, False
+        except queue.Empty:
+            pass
+        if travaux and time.monotonic() < limite or ordres.question_posee():
+            continue
+        if not chaine:
+            finir_la_chaine(source or dernier_morceau)
+            break
+        if morceau_fait:
+            laisser_ouvrir(morceau_fait)
+        source, morceau_fait = chaine.popleft()
+        return source, morceau_fait, True
+    morceau_fait = ""
+    return *file_ordres.get(), False
+
+dernier_morceau, morceau_fait = "", ""  # d'où venait la dernière demande ; le morceau qui vient d'être fait
+
+def laisser_ouvrir(partie):
+    """« Ouvre le bloc-notes, écris bonjour ici » : la suite attend que la fenêtre soit là, six secondes au plus."""
+    if (m := enchainer.OBJET.match(partie)) and re.match(r"(?:ouvre|lance|demarre)", normaliser(partie)):
+        fin = time.monotonic() + 6
+        while time.monotonic() < fin and not bureau.trouver(normaliser(m["quoi"]), 3):
+            time.sleep(.2)
+        time.sleep(.4)
 
 def une_demande(ordre, source):
     maj_statut("Je réfléchis...")
@@ -1784,6 +2415,7 @@ def faire_connaissance():
     elif voix:
         montrer_voix()
         liste = " Et choisis la voix qui te plaît dans la liste."
+    apres_bonjour.set()
     parler(f"Enchanté‹e› Untel. Je suis Jarvis. Pour me parler, commence par mon nom. Demande-moi par exemple {exemple}{liste}")  # la liste en dernier : un clic le coupe, et ce bonjour ne revient pas
 
 def ses_yeux_saluent():
@@ -1791,7 +2423,7 @@ def ses_yeux_saluent():
     return langue.active() and bruits.volume > .01
 
 def thread_cerveau():
-    global derniere_annonce, pris_a
+    global derniere_annonce, pris_a, dernier_morceau
     threading.Thread(target=timbre.prechauffer, daemon=True).start()
     if memoire.reglage("volume_voix") is None:  # une seule fois : ensuite, le mélangeur de Windows reste à l'utilisateur
         son_windows.plein_volume()
@@ -1807,22 +2439,31 @@ def thread_cerveau():
     en_fond(demander_permission)
     cartes.envoyer(icone=profil.assistant())
     envoyer_reglages()
-    if not cerveau.fournisseur() and not initiative.presence()[1]:
+    if not cerveau.fournisseur() and not initiative.carte_prise():
         threading.Thread(target=cerveau.preparer_local, daemon=True).start()
     while True:
-        source_msg, ordre = file_ordres.get()
+        source_msg, ordre, morceau = suivante()
+        dernier_morceau = source_msg
         pris_a, ici.distant = time.monotonic(), source_msg == "Téléphone"
         nom = oreille.trouver_nom(ordre)
         if nom and nom[0] == 0 and ordre[nom[1]:].strip(" ,.!?:;-"):
             ordre = ordre[nom[1]:].strip(" ,.!?:;-")  # « Nova, monte le son » écrit au clavier
         log_ui(f"Untel ({source_msg})", ordre)
+        if not ordres.question_posee() and (message := instructions.comprendre(ordre, memoire.perso())):  # avant tout le reste : « dis à Claude de changer de thème » ne change pas le sien
+            en_fond(ecrire_a_claude, message, a_voix_haute=source_msg != "Téléphone", local=True)
+            continue
+        if source_msg in ("Micro", "Texte"):
+            faire_un_pas("parler" if source_msg == "Micro" else "ecrire")
         ordre = INSISTE.sub("", ordre)
         cran = tournures.sa_voix(ordre, en_reponse=parole == COMME_CA and time.monotonic() - fin_parole < 12)
         if source_msg != "Suite" and not ordres.question_posee():  # sans son nom, ce peut être la télé ; après une question, c'est peut-être un message à recopier
             if lecon := reflexes.commander(ordre):
                 repondre(lecon, ordre, a_voix_haute=source_msg != "Téléphone")
                 continue
-            ordre = oreille.rapprocher(tournures.reformuler(reflexes.trouver(ordre) or ordre))
+            ordre = reflexes.trouver(ordre) or ordre
+            if not morceau and enchainer_la_phrase(source_msg, ordre):
+                continue
+            ordre = oreille.rapprocher(tournures.reformuler(ordre))
         mot = normaliser(ordre).replace("-", " ").strip(" .!?")
         if re.search(r"\b(?:merci|bravo|bien joue|je t'aime|je t'adore|t'es le meilleur)\b", mot):
             ilot.reagir("amour", 3, bruit=not langue.active())
@@ -1861,6 +2502,9 @@ def thread_cerveau():
         if re.fullmatch(r"(?:rallume|remets|active|allume) (?:ton|le) micro|ecoute moi", mot) and not micro_actif:
             basculer("micro")
             repondre("Je t'entends de nouveau.", a_voix_haute=source_msg != "Téléphone")
+            continue
+        if (franc := CERVEAU.fullmatch(mot) and NEURONES and montrer_cerveau() or mode_rebelle(mot) or changer_de_theme(mot) or danser(mot) or carnet_de_jeu(ordre) or prendre_en_main(mot) or changer_d_effet(mot)) is not None:
+            repondre(franc, ordre, a_voix_haute=source_msg != "Téléphone")
             continue
         if simple := quotidien(mot, ordre):
             repondre(simple, ordre, a_voix_haute=source_msg != "Téléphone")
@@ -1926,7 +2570,8 @@ def thread_cerveau():
         if mot == "utilise claude":
             permis = accord.demander("J'utilise ton abonnement Claude ?", memoire.ce_qui_part(True))
             if permis:
-                memoire.regler("claude", "oui"), memoire.regler("prive", "non"), memoire.regler("nemotron", "non")
+                memoire.regler("claude", "oui"), memoire.regler("prive", "non"), memoire.regler("nemotron", "non"), memoire.regler("rebelle", "non")
+                envoyer_reglages()
                 quitter_colibri()
                 claude.preparer()
             repondre("C'est fait, je pense avec Claude." if permis else "D'accord, je ne change rien.")
@@ -1938,18 +2583,34 @@ def thread_cerveau():
                 continue
             permis = accord.demander("Je réfléchis avec Nemotron, chez NVIDIA ?", memoire.CE_QUI_PART_NEMOTRON)
             if permis:
-                memoire.regler("nemotron", "oui"), memoire.regler("claude", "non"), memoire.regler("prive", "non")
+                memoire.regler("nemotron", "oui"), memoire.regler("claude", "non"), memoire.regler("prive", "non"), memoire.regler("rebelle", "non")
+                envoyer_reglages()
                 quitter_colibri()
             repondre("C'est fait, je pense avec Nemotron." if permis else "D'accord, je ne change rien.")
             continue
         if memoire.perso() and (difficile := re.match(r"\s*demande[rsz]? (?:à|a) (?:n[ée]mo ?tron\w*|nvidia)[\s,:]+(.+)", ordre, re.I | re.S)):
             en_fond(lambda question: langue.Dit(secours.question_difficile(question)), difficile[1])
             continue
+        if any(CURSEURS.fullmatch(dit) for dit in (mot, *tournures.nettoyer(ordre))):
+            en_fond(montrer_les_curseurs, a_voix_haute=source_msg != "Téléphone")
+            continue
+        voulu = recherches.comprendre(ordre)
+        if voulu and not (voulu[0] == "sujet" and cerveau.rebelle()):  # en mode rebelle, c'est lui qui dit ce qu'il en pense, pas Wikipédia
+            if memoire.reglage("prive") == "oui":
+                repondre("En mode privé, je ne vais pas sur Internet.", ordre)
+                continue
+            repondre("Je cherche. Continue ce que tu fais, je te dis quand c'est prêt.", ordre, a_voix_haute=source_msg != "Téléphone")
+            en_fond(rechercher, *voulu, a_voix_haute=source_msg != "Téléphone", attendre=False)
+            continue
+        if direct_ := geste_direct(ordre):
+            en_fond(toucher_la_fenetre, direct_, local=True)
+            continue
         if geste := a_la_main(ordre):
             en_fond(piloter, geste, local=True)
             continue
         if memoire.perso() and mot in ("utilise ce pc", "utilise mon pc", "utilise le pc", "utilise qwen"):
-            memoire.regler("nemotron", "non"), memoire.regler("claude", "non")
+            memoire.regler("nemotron", "non"), memoire.regler("claude", "non"), memoire.regler("rebelle", "non")
+            envoyer_reglages()
             quitter_colibri()
             repondre("Je réfléchis sur ce PC, avec Qwen." + " Colibrì reste en secours, hors jeu." * cerveau.colibri.disponible())
             continue

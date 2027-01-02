@@ -1,5 +1,7 @@
 """Les voix vivantes de Loupiot : le moteur Pocket TTS de Kyutai (code MIT, modèle CC BY 4.0), caché sur ce PC et joignable de ce PC seulement.
-Une voix est un dossier de Moteur/voix : sa fiche, et un fichier par humeur. Changer d'humeur, c'est changer de fichier : rien à relancer, aucune attente."""
+Une voix est un dossier de Moteur/voix : sa fiche, et un fichier par humeur. Changer d'humeur, c'est changer de fichier : rien à relancer, aucune attente.
+Le moteur donne le son à mesure qu'il le fait : elle commence à parler un dixième de seconde après, pas une fois la phrase finie."""
+import contextlib
 import hashlib
 import http.server
 import json
@@ -20,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 import bruits
+import glitch
 import melodie
 import memoire
 import mise_a_jour
@@ -35,9 +38,17 @@ PAUSES = {"calme": .28, "sourire": .26, "joie": .18, "taquin": .30, "souci": .38
 SONS = {"Loupiot": "Loupio", "LEDs?": "L E D", "Steam": "Stim", "Helldivers": "Hell Divers", "ChatGPT": "Chat GPT", "GitHub": "Guit-heub", "Wi-Fi": "Wifi", "Minecraft": "Maïnecrafte", "TikTok": "Tic Toc",
         "zéro heure": "minuit", "minuit et demie?": "minuit trente", "midi et demie?": "douze heures trente", "J'éteins": "Je vais éteindre", "Lumières éteintes": "Les lumières sont éteintes"}  # « et demi » après midi ou minuit sort en charabia, avec les quatre voix
 
+VIRGULE = .1  # le silence en plus, entre deux groupes de mots d'une même phrase
+DEBIT = 25.5  # lettres par seconde, longs silences à part. Mesuré le 28/12/2026 sur 72 groupes de mots, l'homme dans toutes ses humeurs, les autres dans la plupart : la pause attendue tombe entre 0,88 et 1,21 fois sa place
+DEPART = .25  # secondes de voix d'avance avant de commencer, au moins
+
 COURANTES = "Oui ?", "Oui, dis-moi ?", "Une petite seconde.", "C'est fait."  # toujours une de prête, et jamais deux fois la même prise. « Un instant. » seul sort en charabia
 
-_atelier, _avance, _verrou_avance = ThreadPoolExecutor(1, thread_name_prefix="voix"), {}, threading.Lock()  # _avance : {(texte, voix, humeur): sons déjà commandés}
+_atelier, _avance, _verrou_avance = ThreadPoolExecutor(1, thread_name_prefix="voix"), {}, threading.Lock()  # _avance : {(texte, voix, humeur): prises déjà commandées}
+_reserve, _libre = ThreadPoolExecutor(1, thread_name_prefix="reserve"), threading.Event()  # les mots courants se préparent quand elle se tait : le moteur ne fait qu'une phrase à la fois
+_libre.set()
+_orchestre = ThreadPoolExecutor(1, thread_name_prefix="musique")  # la musique se calcule pendant que le moteur dit la suite
+_usuelles, _allure = {}, 2.0  # la force habituelle de chaque (voix, humeur) ; les secondes de voix que le moteur fait en une seconde
 _verrou = threading.Lock()
 _programme = _guichet = _lien = None
 _lues, _verrou_voix = set(), threading.Lock()  # les voix que le moteur a déjà en mémoire
@@ -189,58 +200,133 @@ def prononcer(texte):
     return " ".join(texte.split())
 
 
+class Prise:
+    """Une phrase commandée d'avance. Ses bouts arrivent ici, et peuvent se dire avant que le moteur ait fini."""
+    def __init__(self):
+        self.bouts, self.close, self.erreur, self.inutile, self.nouveau = [], False, None, False, threading.Condition()
+
+    def garder(self, fabriquer):
+        """Un mot courant, pour plus tard : il s'efface dès qu'elle parle, et recommence après. Il n'est bon qu'entier."""
+        while not (self.close or self.inutile):
+            _libre.wait()
+            bouts = []
+            for bout in fabriquer():
+                bouts.append(bout)
+                if self.inutile or not _libre.is_set():
+                    break
+            else:
+                self.remplir(bouts)
+
+    def remplir(self, bouts):
+        try:
+            for bout in bouts:
+                with self.nouveau:
+                    self.bouts.append(bout)
+                    self.nouveau.notify_all()
+                if self.inutile:
+                    break
+        except Exception as e:
+            self.erreur = e
+        with self.nouveau:
+            self.close = True
+            self.nouveau.notify_all()
+
+    def __iter__(self):
+        rang = 0
+        while True:
+            with self.nouveau:
+                if not self.nouveau.wait_for(lambda: self.close or rang < len(self.bouts), 8):
+                    raise TimeoutError("la voix préparée n'arrive pas")
+                if rang == len(self.bouts):
+                    if self.erreur:
+                        raise self.erreur
+                    return
+            yield self.bouts[rang]
+            rang += 1
+
+
 def avancer(texte, humeur):
     """Fabrique cette phrase avant qu'elle soit demandée. Si elle ne sert finalement pas, elle est oubliée."""
     if not (voix := choisie()):
         return
     with _verrou_avance:
-        _avance.setdefault((texte, voix, humeur), deque()).append(_atelier.submit(_fabriquer, texte, voix, humeur))
-        for vieille in [cle for cle in _avance if cle[0] not in COURANTES][:-4]:
-            del _avance[vieille]
+        prise, fabriquer = Prise(), lambda: _fabriquer(texte, voix, humeur)
+        _avance.setdefault((texte, voix, humeur), deque()).append(prise)
+        _reserve.submit(prise.garder, fabriquer) if texte in COURANTES else _atelier.submit(lambda: prise.remplir(fabriquer()))
+        _oublier([cle for cle in _avance if cle[0] not in COURANTES][:-4])
+
+
+def _oublier(cles):
+    for cle in cles:
+        for prise in _avance.pop(cle):
+            prise.inutile = True  # le moteur s'arrête là
+
+
+def couler(texte, voix, humeur="calme"):
+    """La voix brute de ce texte, de -1 à 1, bout par bout dès que le moteur les fait. Ne plus l'écouter arrête le moteur."""
+    with _verrou_avance:
+        prets = _avance.get((texte, voix, humeur))
+        prise = prets.popleft() if prets else None
+        if prise and texte in COURANTES and not prise.close:
+            prise.inutile, prise = True, None  # elle attend qu'on se taise : autant la refaire tout de suite
+        if not prise:
+            _oublier([cle for cle in _avance if cle[0] not in COURANTES])  # préparées pour une autre réponse, elles feraient attendre celle-ci
+    if texte in COURANTES and humeur == "calme":
+        avancer(texte, humeur)  # la prochaine fois
+    if prise:
+        muette = True
+        try:
+            for bout in prise:
+                muette = False
+                yield bout
+            return
+        except Exception as e:
+            if not muette:
+                raise
+            print("Voix préparée d'avance :", type(e).__name__)
+        finally:
+            prise.inutile = True
+    yield from _fabriquer(texte, voix, humeur)
 
 
 def dire(texte, voix, humeur="calme"):
-    """Le son de ce texte, de -1 à 1 : déjà prêt s'il a été demandé d'avance."""
-    with _verrou_avance:
-        prets = _avance.get((texte, voix, humeur))
-        pret = prets.popleft() if prets else None
-    if texte in COURANTES and humeur == "calme":
-        avancer(texte, humeur)  # la prochaine fois
-    if pret:
-        try:
-            return pret.result(8)
-        except Exception as e:
-            print("Voix préparée d'avance :", type(e).__name__)
-    return _fabriquer(texte, voix, humeur)
+    """Le son brut de ce texte, entier."""
+    return np.concatenate(list(couler(texte, voix, humeur)))
 
 
 def _fabriquer(texte, voix, humeur, delai=None):
-    """Une phrase, par le moteur. Une erreur s'il ne répond pas à temps."""
+    """Les bouts d'une phrase, par le moteur. Une erreur s'il ne répond pas à temps."""
     port, fichier = _pret(), _fichier(voix, humeur)
     if (port, fichier) in _lues:
-        return _demander(texte, voix, fichier, port, delai)
+        yield from _demander(texte, voix, fichier, port, delai)
+        return
     with _verrou_voix:  # deux demandes qui lui font lire la même voix pour la première fois se gênent : l'une échoue
-        son = _demander(texte, voix, fichier, port, delai)
+        yield from _demander(texte, voix, fichier, port, delai)
         _lues.add((port, fichier))
-        return son
 
 
 def _demander(texte, voix, fichier, port, delai):
+    global _allure
     limite, a_dire = uuid.uuid4().hex, prononcer(texte)
     adresse = f"http://127.0.0.1:{_guichet.server_port}/{voix}/{fichier.name}"
     corps = "".join(f'--{limite}\r\nContent-Disposition: form-data; name="{nom}"\r\n\r\n{valeur}\r\n' for nom, valeur in (("text", a_dire), ("voice_url", adresse))) + f"--{limite}--\r\n"
-    fin, brut = time.monotonic() + (delai or 5 + len(a_dire) / 15), b""
+    debut, brut, lu, forte = time.monotonic(), b"", 0, False
     demande = urllib.request.Request(f"http://127.0.0.1:{port}/tts", corps.encode(), {"Content-Type": f"multipart/form-data; boundary={limite}"})
     with urllib.request.urlopen(demande, timeout=6) as reponse:
-        while bloc := reponse.read(1 << 14):
+        while bloc := reponse.read1(1 << 14):
             brut += bloc
-            if time.monotonic() > fin:
+            lu = lu or brut.find(b"data") + 8  # 7 : l'en-tête n'est pas fini
+            if lu >= 8 and len(brut) >= lu + 2:
+                bout = np.frombuffer(brut[lu:lu + (len(brut) - lu) // 2 * 2], "<i2") / 32768
+                lu, forte = lu + 2 * len(bout), forte or np.abs(bout).max() > .01
+                yield bout
+            elif lu < 8:
+                lu = 0
+            if time.monotonic() - debut > (delai or 5 + len(a_dire) / 15):
                 raise TimeoutError("la voix prend trop de temps")
-    debut = brut.find(b"data") + 8
-    son = np.frombuffer(brut[debut:debut + (len(brut) - debut) // 2 * 2], "<i2") / 32768
-    if debut < 8 or len(son) < CADENCE // 10 or not np.abs(son).max() > .01:
+    if not forte or len(brut) < CADENCE // 5:
         raise RuntimeError("la voix est vide")
-    return son
+    _allure += .3 * (len(brut) / 2 / CADENCE / (time.monotonic() - debut) - _allure)
 
 
 def prechauffer():
@@ -248,7 +334,10 @@ def prechauffer():
     voix = choisie()
     try:
         for f in (MOTEUR / "voix" / voix).glob("*.safetensors") if voix else ():
-            melodie.derriere(_fabriquer("Oui, je suis là.", voix, f.stem), "calme")
+            pose = Pose(voix, f.stem)
+            for bout in _fabriquer("Oui, je suis là.", voix, f.stem):
+                pose.recevoir(bout)
+            melodie.derriere(pose.finir(), "calme")
         for phrase in COURANTES if voix else ():
             avancer(phrase, "calme")
     except Exception as e:  # l'ancienne voix prendra le relais
@@ -276,37 +365,139 @@ def poser(son, humeur):
     return son * min(1, .9 / np.abs(son).max())
 
 
-def regrouper(phrases):
-    """Deux phrases de même humeur se disent d'un seul élan quand la première est très courte : c'est plus naturel. Pas davantage : une longue phrase se ferait attendre."""
-    idees = []
-    for phrase, humeur in phrases:
-        if idees and idees[-1][1] == humeur and len(idees[-1][0]) < 25 and len(idees[-1][0]) + len(phrase) < 60:
-            idees[-1] = f"{idees[-1][0]} {phrase}", humeur
+class Pose:
+    """La voix du moteur, mise en forme pendant qu'elle arrive. Une phrase déjà entière passe par `poser`, au volume exact. En route, le volume se règle sur ce qu'on a déjà entendu, puis glisse vers le bon, sans saut."""
+    PAS, BORD = CADENCE // 200, CADENCE // 30
+
+    def __init__(self, voix, humeur):
+        self.qui, self.humeur = (voix, "calme" if humeur == "sourire" else humeur), humeur  # les deux ont le même fichier
+        self.usuelle = _usuelles.get(self.qui, -19.5)
+        self.brut, self.forces, self.sortie, self.parti, self.gain = np.zeros(0), np.zeros(0), [], 0, None
+
+    def recevoir(self, bout):
+        self.brut = np.concatenate([self.brut, bout])
+        self.forces = np.sqrt((self.brut[:len(self.brut) // self.PAS * self.PAS].reshape(-1, self.PAS) ** 2).mean(1))
+
+    def _mots(self):
+        """Où commencent et finissent les mots déjà reçus, ou None s'il n'y a que du blanc."""
+        ici = np.flatnonzero(self.forces > .006 * max(self.forces.max(initial=0), 10 ** ((self.usuelle + 6) / 20)))
+        return (max(0, ici[0] * self.PAS - CADENCE // 25), (ici[-1] + 1) * self.PAS) if len(ici) else None
+
+    def pause(self, lettres):
+        """Où finit un groupe de mots lu avec les suivants : dans le silence de la virgule, là où le débit l'annonce. None tant qu'il n'est pas passé."""
+        if not (mots := self._mots()):
+            return None
+        debut = mots[0] // self.PAS
+        bas = self.forces[debut:] < .035 * self.forces.max()
+        bords, blanc = np.flatnonzero(np.diff(np.r_[0, bas.astype(int), 0])), 0
+        for a, b in zip(bords[::2], bords[1::2]):
+            if b - a >= 20:  # un dixième de seconde
+                if (.9 if b - a < 30 else .8) * lettres < (a - blanc) * self.PAS / CADENCE * DEBIT < 1.3 * lettres:  # en avance, elle doit être plus franche : ce n'est peut-être qu'une hésitation avant le dernier mot
+                    return int(debut + a) * self.PAS
+                blanc += b - a
+        return None
+
+    def _pret(self):
+        """Jusqu'où l'on peut donner : le dernier mot et sa fin, jamais un long silence dont on ne sait pas encore s'il finit la phrase."""
+        mots = self._mots()
+        return min(mots[1] + CADENCE // 11, len(self.brut) - self.BORD) if mots else 0
+
+    def disponible(self):
+        """Les secondes de voix prêtes à être données."""
+        return (self._pret() - (self.parti or self._mots()[0])) / CADENCE if self._mots() else 0
+
+    def _donner(self, fin):
+        """Du dernier échantillon parti à celui-ci, au volume qui convient d'après tout ce qu'on a entendu."""
+        debut, dernier = self._mots()
+        self.parti = self.parti or debut
+        if fin - self.parti < (1 if self.sortie else 2 * self.BORD):
+            return self.brut[:0]
+        su, bout = (dernier - debut) / CADENCE, self.brut[self.parti:fin].copy()
+        doute = max(0, 1 - su / 2)  # sur ses premiers mots seuls, on se tromperait de 5 décibels ; avec sa force habituelle, d'un seul en moyenne
+        voulu = FORCES[self.humeur] - (su * _force(self.brut[debut:dernier]) + doute * self.usuelle) / (su + doute)
+        avant = voulu if self.gain is None else self.gain
+        self.gain = float(np.clip(voulu, avant - 6 * len(bout) / CADENCE, avant + 6 * len(bout) / CADENCE))
+        bout *= 10 ** (np.linspace(avant, self.gain, len(bout)) / 20)
+        if not self.sortie:
+            bout[:self.BORD] *= np.linspace(0, 1, self.BORD) ** 2
+        self.parti = fin
+        self.sortie.append(bout)
+        return bout
+
+    def prendre(self):
+        """Ce qui peut déjà s'entendre."""
+        return self._donner(self._pret()) if self._mots() else self.brut[:0]
+
+    def finir(self, fin=None):
+        """Le reste de la phrase, ou de ses premiers mots si `fin` dit où s'arrêter."""
+        if fin:
+            self.brut = self.brut[:fin + CADENCE // 11]
+            self.forces = self.forces[:fin // self.PAS]
+        if self.sortie:
+            bout = self._donner(min(self._mots()[1] + CADENCE // 11, len(self.brut)))
+            n = min(self.BORD, len(bout))
+            bout[len(bout) - n:] *= np.linspace(1, 0, n) ** 2
         else:
-            idees.append((phrase, humeur))
-    return idees
+            bout = poser(self.brut, self.humeur)
+            self.sortie.append(bout)
+        force = _force(self.brut)
+        _usuelles[self.qui] = _usuelles.get(self.qui, force) * .7 + force * .3
+        return bout
 
 
-def morceaux(phrases, voix, suite=None):
-    """Une idée après l'autre, dès qu'elle est prête : (son stéréo, secondes de voix, forces, humeur). Les notes d'une idée finissent de sonner sous la suivante.
-    `suite()` rend les idées qui manquent : elle n'est appelée qu'une fois le début fabriqué, car le cerveau les écrit peut-être encore."""
-    idees, reste, rang = regrouper(phrases), np.zeros((0, 2)), 0
-    while rang < len(idees):
-        phrase, humeur = idees[rang]
-        rang += 1
-        son, derniere = poser(dire(phrase, voix, humeur), humeur), rang == len(idees) and not suite
-        duree = -(-(len(son) + (0 if derniere else int(PAUSES[humeur] * CADENCE))) // BLOC) * BLOC
-        musique = melodie.derriere(son, humeur, derniere) if bruits.volume > .01 else None
-        tout = np.zeros((max(duree, len(reste), 0 if musique is None else len(musique)), 2))
-        for piste in (son[:, None], reste, musique):
-            if piste is not None:
-                tout[:len(piste)] += piste
-        forces = np.zeros(duree // BLOC)
-        blocs = np.abs(son[:len(son) // BLOC * BLOC]).reshape(-1, BLOC).mean(1)
-        forces[:len(blocs)] = np.clip(blocs / (np.percentile(blocs, 95) or 1), 0, 1) if len(blocs) else 0
-        yield (tout if derniere else tout[:duree]), duree / CADENCE, forces, humeur
-        reste = tout[duree:]
-        if rang == len(idees) and suite:
-            idees, suite = idees + suite(), None
-            if rang == len(idees) and len(reste):
-                yield reste, len(reste) / CADENCE, np.zeros(0), humeur  # finalement, rien de plus à dire : ses notes finissent de sonner
+def raconter(bande, reponse, voix):
+    """Dit cette réponse sur la bande, une idée après l'autre. La première s'entend pendant que le moteur la fait encore ; les suivantes, en avance, arrivent entières. La musique de chacune entre dès que sa voix est finie."""
+    _libre.clear()
+    try:
+        _raconter(bande, reponse, voix)
+    finally:
+        _libre.set()
+
+
+def _raconter(bande, reponse, voix):
+    pause, casse, accident, halo = 0.0, glitch.actif(), None, None
+    def poser_sur(son, finie=False):
+        if not accident:
+            return bande.voix(son, finie)
+        deja, son = len(accident.eclats), accident.passer(son, finie)
+        bande.voix(son, finie, halo.passer(son, finie))
+        bande.eclats += [bande.place + int(ou * bande.cadence / CADENCE) for ou in accident.eclats[deja:]]
+        if pause and (monte := halo.monter()) is not None:
+            bande.musique(monte, bande.place - int(len(monte) * bande.cadence / CADENCE))
+    while idee := reponse.prendre(bande.presse, bande.lasse):
+        pose, lettres, fin, debut = Pose(voix, idee.ton), len(prononcer(idee.texte)), None, time.monotonic()
+        accident, halo = casse and glitch.Voix(CADENCE, .7 if pause else 0.0), casse and glitch.Halo(CADENCE, idee.ton, memoire.reglage("halo"))
+        bande.idee(idee.ton, pause)
+        try:
+            with contextlib.closing(couler(f"{idee.texte}, {idee.apres}" if idee.apres else idee.texte, voix, idee.ton)) as bouts:
+                for bout in bouts:
+                    if bande.coupee():
+                        return
+                    pose.recevoir(bout)
+                    if idee.apres and (fin := pose.pause(lettres)):
+                        break
+                    if pose.sortie and not bande.a_sec():
+                        poser_sur(pose.prendre())  # en plein élan
+                    elif bande.presse():  # elle commence, ou le moteur l'a laissée à sec : assez d'avance pour finir sans s'arrêter, d'après sa vitesse du moment
+                        fait = len(pose.brut) / CADENCE
+                        vitesse, reste = (fait + .5) / (time.monotonic() - debut + .5 / _allure), lettres / 20 + .5 - fait  # vingt lettres par seconde, avec ses pauses, et le blanc du moteur
+                        if pose.disponible() >= max(DEPART, .5 / vitesse, (1.3 / vitesse - 1) * reste):  # en plein jeu, il hésite et sa vitesse change sans cesse : 3 petits blancs sur 34 prises, 11 grands sans ces deux marges
+                            poser_sur(pose.prendre())
+            poser_sur(pose.finir(fin), True)
+        except Exception:
+            reponse.rendre()
+            raise
+        if idee.apres and not fin:
+            reponse.aussi(idee)
+        if bruits.volume > .01:
+            musique = bande, np.concatenate((accident or pose).sortie), idee.ton, reponse.plus_rien(), bande.place, casse
+            _orchestre.submit(_accompagner, *musique) if bande.canal else _accompagner(*musique)
+        pause = VIRGULE if idee.apres else PAUSES[idee.ton]
+
+
+def _accompagner(bande, son, humeur, derniere, place, sombre=False):
+    try:
+        if (musique := melodie.derriere(son, humeur, derniere, sombre)) is not None:
+            bande.musique(musique, place)
+    except Exception as e:  # sans elle, la voix se suffit
+        print("Musique :", type(e).__name__, e)

@@ -96,7 +96,7 @@ const ilot = {
     if (humeur === "ecoute") { this.n = this.niveau; Object.assign(f, {o: 1.12 + .3 * this.n, large: 1.06 + .1 * this.n, y: 1}); }  // plus tu parles fort, plus elle ouvre les yeux
     if (t > this.cligne + .11) this.cligne = t + (Math.random() < .18 ? hasard(.16, .2) : hasard(2, 5.5));  // parfois deux fois de suite
     if (this.cligne < t && !["dort", "reveil", "content", "amour"].includes(humeur)) f.o = .06;
-    const vise = t < this.regard.fin ? this.regard : {x: .28 * S(t * .43) * (S(t * .19) > .2), y: 0}, halo = humeur === "parle" && TONS[this.ton]?.[1] || HALOS[humeur], cible = this.bref?.[2] && this.fete || this.but;
+    const vise = t < this.regard.fin ? this.regard : {x: .28 * S(t * .43) * (S(t * .19) > .2), y: 0}, halo = this.teinter(humeur === "parle" && TONS[this.ton]?.[1] || HALOS[humeur], humeur), cible = this.bref?.[2] && this.fete || this.but;
     const souffle = (humeur === "calme" || humeur === "dort") && !cible.serre ? 1.4 * S(t * 1.5) : 0, deco = DECORES.has(humeur), dessus = this.type === "ilot" && corps.classList.contains("carte-ouverte");  // la carte est alors l'île elle-même
     this.vers(dt, {...cible, b: cible.b + 20 * (deco && cible.serre), bas: cible.bas + souffle, o: f.o, joie: f.joie, saut: f.saut, clin: f.clin, large: f.large, joues: f.joues, coeur: f.coeur, deco: deco ? 1 : 0, carte: dessus ? 1 : 0,
       x: f.x === null ? 6 * vise.x : f.x, y: f.y + (f.x === null ? 4 * vise.y : 0), halo: halo && !dessus ? .75 + .25 * S(t * 4) : 0, ...(halo ? {rouge: halo[0], vert: halo[1], bleu: halo[2]} : {})});
@@ -119,6 +119,9 @@ const ilot = {
     else { g.lineTo(x2, y0 + k); g.bezierCurveTo(x2, y0 + c, x2 - c, y0, x2 - k, y0); }
     g.closePath();
   },
+  teinter(halo, humeur) {  // comme sur le PC : une demande et une alerte gardent leur couleur
+    const t = this.tenue; return !halo || !t?.froid || humeur === "attend" || humeur === "alerte" ? halo : halo[1] >= halo[0] && halo[1] > 150 ? t.froid : t.chaud;
+  },
   oeil(g, cx, cy, s, cote) {
     const v = this.v, w = 5.6 * v.large * s, h = Math.max(1.2, 8 * v.o * (1 - .9 * borner(v.clin, 0, 1) * (cote > 0))) * s, joie = borner(v.joie, -1, 1), coeur = borner(v.coeur, 0, 1);
     const p = (n, e) => Math.sign(n) * Math.abs(n) ** e; g.beginPath();
@@ -132,7 +135,7 @@ const ilot = {
       }
       g[k ? "lineTo" : "moveTo"](cx + x, cy + y);
     }
-    const teinte = `255,${Math.round(255 - 130 * coeur)},${Math.round(255 - 90 * coeur)}`;
+    const teinte = (this.tenue?.yeux || [255, 255, 255]).map((n, k) => Math.round(n + ([255, 125, 165][k] - n) * coeur)).join();  // la couleur de ses yeux dans le thème du PC
     g.closePath(); g.strokeStyle = `rgba(${teinte},.016)`; for (let k = 1; k < 13; k++) { g.lineWidth = k * .62 * Math.min(s, 3.4); g.stroke(); }
     g.fillStyle = `rgb(${teinte})`; g.fill();
   },
@@ -184,6 +187,7 @@ function brancher() {
   lire("avenir", l => { const z = $("avenir"); z.textContent = ""; for (const {genre, quoi, quand} of l) { const d = el("div", genre); d.append(el("i"), el("span", "", quoi), el("small", "", quand)); z.append(d); } });
   lire("etat", e => {
     clearTimeout(perte); perte = 0; const etait = lien, micro = pc.micro; lien = true; pc = {...pc, ...e};
+    if (e.tenue && JSON.stringify(e.tenue) !== JSON.stringify(ilot.tenue)) { if (ilot.tenue) ilot.reagir("content", 1.5); ilot.tenue = e.tenue; ilot.dernier = null; for (const [nom, c] of Object.entries(e.tenue.variables)) racine.style.setProperty(nom, c); }
     if (!etait) ilot.reagir("content", 1.5); else if (micro && !e.micro) ilot.reagir("muet", 2.4);
     if (!etait || micro !== e.micro) saluer();
     vivre();
@@ -370,7 +374,7 @@ function ouvrirAccord(a) {
 }
 
 /* ---------- Le bouton « plus » ---------- */
-const DESSINS = {photo: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7", ecran: "M3 5h18v11H3zM9 20h6M12 16v4", voix: "M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6M19 6.5a8 8 0 010 11", micro: "M12 4a3 3 0 013 3v4a3 3 0 01-6 0V7a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v3", partage: "M12 15V4M8 7l4-4 4 4M7 11H5v9h14v-9h-2", ajoute: "M5 5h14v14H5zM12 9v6M9 12h6"};
+const DESSINS = {photo: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7", ecran: "M3 5h18v11H3zM9 20h6M12 16v4", voix: "M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6M19 6.5a8 8 0 010 11", micro: "M12 4a3 3 0 013 3v4a3 3 0 01-6 0V7a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v3", partage: "M12 15V4M8 7l4-4 4 4M7 11H5v9h14v-9h-2", ajoute: "M5 5h14v14H5zM12 9v6M9 12h6", avis: "M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"};
 function ligne(dessin, titre, detail, action, bascule) {
   const b = bouton("", action, "ligne"), mots = el("span"); mots.append(el("b", "", titre), el("span", "doux", detail)); b.append(icone(DESSINS[dessin]), mots);
   if (bascule) { b.setAttribute("role", "switch"); b.append(el("i", "bascule")); b.setAttribute("aria-checked", bascule()); b.suivre = () => b.setAttribute("aria-checked", bascule()); }
@@ -379,9 +383,21 @@ function ligne(dessin, titre, detail, action, bascule) {
 $("plus").onclick = () => prise ? annulerVoix("Annulé.") : ouvrir({titre: "Que veux-tu faire ?"}, (d, c, carte) => {
   const parle = ligne("voix", "Sa voix ici", "Elle lit ses réponses sur ton iPhone", () => { voix = !voix; localStorage.setItem("voix", voix ? "oui" : "non"); if (voix) { preparerSon(); ilot.reagir("content", 1.2); } else taire(); parle.suivre(); }, () => voix);
   const micro = ligne("micro", "Le micro du PC", "Éteins-le : elle n'entend plus rien dans la pièce", () => { poster("/ordre", JSON.stringify({texte: pc.micro ? "coupe ton micro" : "rallume ton micro"})); }, () => pc.micro !== false);
-  carte.suivre = () => micro.suivre();
-  d.append(ligne("photo", "Photo d'un courrier", "Elle te dit qui écrit, ce qu'on te demande et avant quand", demanderPhoto), ligne("ecran", "Voir l'écran du PC", "Et cliquer dedans, de loin", ouvrirEcran), parle, micro);
+  const avis = ligne("avis", "Me prévenir", "Même quand l'application est fermée. Apple reçoit un signal vide : le texte reste sur ton PC", abonner, () => !!pc.abonne);
+  carte.suivre = () => { micro.suivre(); avis.suivre(); };
+  d.append(ligne("photo", "Photo d'un courrier", "Elle te dit qui écrit, ce qu'on te demande et avant quand", demanderPhoto), ligne("ecran", "Voir l'écran du PC", "Et cliquer dedans, de loin", ouvrirEcran), parle, micro, ...(isSecureContext && "PushManager" in window ? [avis] : []));
 });
+async function abonner() {
+  const dire = (qui, texte, humeur) => { fermer(); converser(); bulle(qui, texte, Date.now(), true); ilot.reagir(humeur, 2); };  // le menu cacherait la réponse
+  try {
+    if (pc.abonne) { const r = await navigator.serviceWorker.getRegistration(); (await r?.pushManager.getSubscription())?.unsubscribe(); await poster("/abonner", JSON.stringify({abonnement: null})); return; }
+    if (await Notification.requestPermission() !== "granted") { dire("souci", "Ton téléphone refuse les notifications. Ouvre ses réglages, Notifications, puis moi.", "triste"); return; }
+    await navigator.serviceWorker.register("/sw.js"); const r = await navigator.serviceWorker.ready, {cle} = await (await fetch("/cle")).json();
+    const s = await r.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(cle.replace(/-/g, "+").replace(/_/g, "/") + "="), c => c.charCodeAt(0))});
+    const fait = await poster("/abonner", JSON.stringify({abonnement: s.toJSON()})); if (!fait?.ok) throw 0;
+    dire("lui", (await fait.json()).prive ? "C'est noté. En mode privé rien ne part : je te préviendrai dès que tu remets le mode connecté." : "C'est prêt. Quitte l'application : je t'envoie un essai.", "content");
+  } catch { dire("souci", "Je n'ai pas pu activer les notifications. Réessaie dans un instant.", "triste"); }
+}
 function demanderPhoto() {
   ouvrir({titre: "Photo d'un courrier"}, d => { d.append(el("p", "", "Pose-le bien à plat, avec de la lumière. Je le lis sur ton PC" + (pc.en_ligne ? ", puis j'envoie son texte à Claude" : "") + " pour te l'expliquer."), bouton("Choisir la photo", () => { fermer(); $("photo").click(); }, "clair")); });
 }

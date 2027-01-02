@@ -20,7 +20,13 @@ HUMEURS = {
     "souci": dict(fin="ré", saut=-1, ecart=.34, longueur=1.0, pente=0, notes=-25, chant=-34, fond=-28, accord=(.25, .375, .5)),
     "tendre": dict(fin="ré", saut=-1, ecart=.46, longueur=1.5, pente=-4, notes=-19, chant=-24, fond=-25, accord=(.21, .25, .315)),
 }  # « serieux » n'y est pas : silence
-ARRIVEES = {"ré": bruits.RE5, "mi": bruits.MI5, "la": bruits.LA5}
+# En mode rebelle, les mêmes phrases donnent les mêmes accents, mais sur d'autres instruments : des cordes de synthé graves, un coup sourd, et tout rentre sur un si, dans le noir.
+SOMBRES = {
+    "calme": dict(fin="si", notes=-19, fond=-25), "sourire": dict(fin="ré", notes=-18, fond=-25), "joie": dict(fin="fa", notes=-17, fond=-24, pente=4),
+    "taquin": dict(fin="fa", notes=-18, fond=-25), "souci": dict(fin="si", notes=-22, fond=-25), "tendre": dict(fin="si", notes=-20, fond=-24),
+}
+ACCORD_SOMBRE = (bruits.SI4 / 4, bruits.FA5 / 4, bruits.LA4 / 2, bruits.RE4)  # si mineur : si, fa dièse, la, ré
+ARRIVEES = {"ré": bruits.RE5, "mi": bruits.MI5, "la": bruits.LA5, "si": bruits.SI5, "fa": bruits.FA5}
 CODA = {"joie": ((.13, 1, .7), (.26, 3, .6)), "taquin": ((.17, 2, .6),), "tendre": ((.42, -3, .6),)}  # après la dernière note : (retard, écart en notes, force)
 RECUL = 4.0  # ce que la musique perd encore, en décibels, pendant que la voix parle
 
@@ -71,14 +77,14 @@ def accents(hauteur, nettete, force, ecart):
     return [(k / 100, 2 ** np.median(hauteur[max(0, k - 4):k + 5][voisee[max(0, k - 4):k + 5]]), e[k] / fort) for k in sorted(pris)]
 
 
-def partition(accents_, duree, humeur, derniere=True):
+def partition(accents_, duree, humeur, derniere=True, sombre=False):
     """Les notes de cette phrase : (seconde, rang dans la gamme, force). Seule la dernière phrase conclut."""
-    h = HUMEURS[humeur]
+    h = HUMEURS[humeur] | (SOMBRES[humeur] if sombre else {})
     if not accents_:
         return []
     centre, notes = np.median([f for _, f, _ in accents_]), []
     for i, (t, f, force) in enumerate(accents_):
-        d = int(np.abs(np.log2(GAMME / (centre * 3 * (f / centre) ** 1.15))).argmin()) + round(h["pente"] * (i / max(1, len(accents_) - 1) - .5))
+        d = int(np.abs(np.log2(GAMME / (centre * (1.5 if sombre else 3) * (f / centre) ** 1.15))).argmin()) + round(h["pente"] * (i / max(1, len(accents_) - 1) - .5))
         if notes:
             avant = notes[-1][1]
             if d == avant and i % 2:
@@ -104,6 +110,21 @@ def lame(rang, longueur):
     return y * (.5 - .5 * np.cos(np.pi * np.clip(t / .020, 0, 1))) * np.clip((t[-1] - t) / .08, 0, 1) * (880 / f) ** .25
 
 
+@lru_cache(64)
+def corde(rang, longueur):
+    """Une corde de synthé, grave et ronde : son éclat se referme en un quart de seconde, puis il ne reste que le corps. Deux copies à peine désaccordées, une par oreille."""
+    f, t = GAMME[rang], np.arange(int((.7 + 1.6 * longueur) * R)) / R
+    y = sum(np.sin(TOUR * f * q * t[:, None] * 2 ** (np.array((-5, 5)) / 1200) + q * q * .7) / q * np.exp(-t * (1.5 / longueur + .0075 * f * (q - 1)))[:, None] for q in range(1, max(2, int(2600 / f)) + 1))
+    return y * (np.sin(np.pi / 2 * np.clip(t / .014, 0, 1)) * np.clip((t[-1] - t) / .1, 0, 1))[:, None] * min(1.4, (330 / f) ** .3)
+
+
+@lru_cache(1)
+def sourd():
+    """Le coup sourd qui ouvre et ferme une phrase : un cœur de machine, très bas, sans claquement."""
+    t = np.arange(int(.6 * R)) / R
+    return np.sin(TOUR * np.cumsum(bruits.SI4 / 8 * (1 + .9 * np.exp(-t / .03))) / R) * np.exp(-t / .16) * np.sin(np.pi / 2 * np.clip(t / .008, 0, 1)) * np.clip((.6 - t) / .1, 0, 1)
+
+
 def _fredon(notes, force, n):
     """Il fredonne sa phrase : une seule ligne liée, qui glisse d'une note à l'autre, et dont le souffle suit celui de la voix."""
     if len(notes) < 2:
@@ -123,13 +144,16 @@ def _fredon(notes, force, n):
     return (np.sin(phase) + .22 * np.sin(2 * phase + .3) + .05 * np.sin(3 * phase)) * np.interp(fin, np.arange(m), lisse(souffle, 11)) * np.clip((n - np.arange(n)) / (.3 * R), 0, 1)
 
 
-def _nappe(humeur, voix, n):
-    """Un accord très bas, qui se lève avec la phrase et s'éteint après elle : la lumière de la pièce."""
+def _nappe(humeur, voix, n, sombre=False):
+    """Un accord très bas, qui se lève avec la phrase et s'éteint après elle : la lumière de la pièce. Sombre, c'est un si mineur de vieux synthé, dont l'éclat respire."""
     t, d, st = np.arange(n) / R, voix / R, np.zeros((n, 2))
-    for j, part in enumerate(HUMEURS[humeur]["accord"]):
-        f, lent = bruits.RE6 * part, np.arange(0, n + PAS, PAS) / R
-        for cote, ecart in ((0, -3), (1, 3)):
+    for j, f in enumerate(ACCORD_SOMBRE if sombre else [bruits.RE6 * part for part in HUMEURS[humeur]["accord"]]):
+        lent = np.arange(0, n + PAS, PAS) / R
+        for cote, ecart in ((0, -7), (1, 7)) if sombre else ((0, -3), (1, 3)):
             onde = np.sin(TOUR * f * 2 ** (ecart / 1200) * t + j) + .18 * np.sin(TOUR * 2 * f * 2 ** (-ecart / 1200) * t)
+            if sombre:
+                eclat = np.interp(t, lent, .55 + .45 * np.sin(TOUR * .31 * lent + j + cote))
+                onde = onde + sum(np.sin(TOUR * q * f * 2 ** (ecart * (-1) ** q / 1200) * t + q) / q ** 1.4 * eclat ** (q - 2) for q in range(3, 6))
             st[:, cote] += onde / (1 + .5 * j) * np.interp(t, lent, 1 + .12 * np.sin(TOUR * (.23 + .07 * j) * lent + cote * 2 + j))
     return st * (np.clip(t / .7, 0, 1) ** 1.5 * np.where(t < d, 1, np.exp(-np.maximum(0, t - d) / .6)))[:, None]
 
@@ -149,28 +173,31 @@ def _niveau(x):
     return np.sqrt(np.sort((blocs ** 2).mean(1))[-max(1, len(blocs) // 4):].mean() + 1e-15) if len(blocs) else 1.0
 
 
-def derriere(voix, humeur="calme", derniere=True):
+def derriere(voix, humeur="calme", derniere=True, sombre=False):
     """La musique de cette phrase, en stéréo, plus longue que la voix : ses notes finissent de sonner après elle. None s'il vaut mieux se taire."""
     h = HUMEURS.get(humeur)
     if not h or len(voix) < R // 5:
         return None
+    h = h | (SOMBRES[humeur] if sombre else {})
     hauteur, nettete, force = mesurer(voix)
     if not force.max():
         return None
-    notes = partition(accents(hauteur, nettete, force, h["ecart"]), len(voix) / R, humeur, derniere)
+    notes = partition(accents(hauteur, nettete, force, h["ecart"] * (1.5 if sombre else 1)), len(voix) / R, humeur, derniere, sombre)
     n = len(voix) + int(2.4 * R)
     parle = lisse(voix ** 2, 961)
     v = np.sqrt((voix[parle > .0144 * parle.max()] ** 2).mean())
     jeu = np.zeros((n, 2))
     for i, (t, d, f) in enumerate(notes):
-        a, son = int(t * R), lame(d, h["longueur"]) * f
+        a, son = int(t * R), corde(d, h["longueur"]) * f if sombre else lame(d, h["longueur"])[:, None] * f
         son, angle = son[:max(0, n - a)], (.55 * np.sin(i * 2.4) + 1) * np.pi / 4
-        jeu[a:a + len(son)] += son[:, None] * (np.cos(angle), np.sin(angle))
-    chant = np.repeat(_fredon(notes, force, n)[:, None], 2, 1)
+        jeu[a:a + len(son)] += son * (np.cos(angle), np.sin(angle))
+        if sombre and i in (0, len(notes) - 1):
+            jeu[a:a + len(sourd())] += 1.1 * sourd()[:max(0, n - a), None]
+    chant = 0 * jeu if sombre else np.repeat(_fredon(notes, force, n)[:, None], 2, 1)  # sombre, ce sont les doublures de sa voix qui chantent
     sec = sum(x * (v / _niveau(x) * 10 ** (db / 20)) for x, db in ((jeu, h["notes"]), (chant, h["chant"])) if x.any()) + 0 * jeu
     taille = 1 << (n + R // 2).bit_length()
     echo, voile = _piece(taille)
-    F, fond = np.fft.rfft(sec, taille, 0), _nappe(humeur, len(voix), n)
+    F, fond = np.fft.rfft(sec, taille, 0), _nappe(humeur, len(voix), n, sombre)
     loin = np.fft.irfft(F * echo * voile, taille, 0)[:n]
     loin *= .6 * np.abs(sec).max() / (np.abs(loin).max() or 1)
     tout = np.fft.irfft((F + np.fft.rfft(fond * (v / _niveau(fond) * 10 ** (h["fond"] / 20)), taille, 0)) * voile, taille, 0)[:n] + loin

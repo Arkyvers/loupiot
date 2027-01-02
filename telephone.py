@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import select
 import socket
 import ssl
 import subprocess
@@ -30,25 +31,52 @@ import coffre
 import logo
 import machine
 import memoire
+import notifier
 import profil
+import tenues
 import voix
 
 PORT = 5050
 TAILSCALE = r"C:\Program Files\Tailscale\tailscale.exe"
 ICI = Path(__file__).resolve().parent
-PAGES = ("index.html", "app.css", "app.js", "micro.js")
+PAGES = ("index.html", "app.css", "app.js", "micro.js", "sw.js")
 COURRIERS = ICI / "Donnees" / "courriers"
 MOI = None  # (adresse Tailscale de ce PC, numéro du compte)
 SUR = None  # (nom de ce PC, son certificat) : sans adresse chiffrée, un téléphone refuse son micro à la page
 FICHIERS = {"/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8", "/micro.js": "text/javascript; charset=utf-8"}
-REGLES = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+REGLES = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 # Ce que le téléphone sait montrer. Jamais une saisie de mot de passe, ni un chemin de fichier.
 CARTES = {"texte": ("texte", "copier"), "etapes": ("etapes",), "comparatif": ("colonnes",), "liens": ("liens",), "fiche": ("verifie", "extraits", "lien"), "images": ("credit",), "video": ("id", "chaine", "duree"), "minuteur": ("secondes",), "jauges": ()}
 IDEES = ("Quoi de neuf ?", "Mon agenda", "Allume les LED", "Pause musique", "Comment va mon PC ?")
 PHRASE, BATTEMENT = 30, 8  # secondes : la plus longue phrase, et entre deux signes de vie
 _places, _parole = threading.BoundedSemaphore(6), threading.Lock()  # six téléphones ouverts à la fois ; une seule voix fabriquée à la fois
 _vu = 0.0  # la dernière fois qu'un téléphone s'est relié
+_ouverts = set()  # les liaisons des téléphones dont l'application est à l'écran : elle se coupe d'elle-même dès qu'il la quitte
 _prise = _lecture = 0.0, 0.0  # quand il a commencé et fini de parler au téléphone ; quand sa voix à elle en sort
+
+
+VARIABLES = {"--lui": "#161619", "--moi": "#1c3040", "--bouton": "#1f1f23", "--appui": "#38383f", "--doux": "#a8a8b0", "--bleu": "#5abeff", "--vert": "#6eeba0", "--violet": "#be82ff"}  # celles d'app.css
+
+
+def tenue():
+    """Le thème choisi sur le PC, pour que le téléphone porte le même."""
+    t = tenues.REBELLE if cerveau.rebelle() else tenues.de(memoire.reglage("tenue"))
+    return {"variables": {nom: tenues.couleur(c, t) for nom, c in VARIABLES.items()}, "yeux": t.froid if t.tube and t.froid else t.yeux, "froid": t.froid, "chaud": t.chaud}
+
+
+def prevenir(texte):
+    """Une notification sur le téléphone abonné, si son application n'est pas déjà ouverte. Jamais en mode privé : plus rien ne part, même un signal vide."""
+    return not _ouverts and memoire.reglage("prive") != "oui" and notifier.abonne() and notifier.prevenir(profil.personnaliser(texte))
+
+
+def essayer():
+    """Il vient de dire oui : dès qu'il quitte l'application, un premier avis lui montre que ça marche."""
+    fin = time.monotonic() + 120
+    while time.monotonic() < fin and notifier.abonne():
+        if not _ouverts:
+            return notifier.prevenir("Ça marche. C'est comme ça que je te préviendrai.")
+        time.sleep(.5)
+    return False
 
 
 def tailscale(*arguments):
@@ -311,10 +339,11 @@ class Porte(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.servir({"/": self.page, **dict.fromkeys(FICHIERS, self.fichier), "/manifest.json": self.manifeste, "/icone-180.png": self.dessin, "/icone-512.png": self.dessin,
+                     "/sw.js": self.ouvrier, "/avis": lambda _: self.rendre(json.dumps({"texte": notifier.dernier()}).encode()), "/cle": lambda _: self.rendre(json.dumps({"cle": notifier.publique()}).encode()),
                      "/fil": self.fil, "/ecran.jpg": self.ecran, "/parole": self.parole, "/image": self.image, "/pc": self.pc})
 
     def do_POST(self):
-        self.servir({"/ordre": self.ordre, "/courrier": self.courrier, "/clic": self.clic, "/parle": self.parle, "/voix": self.ecouter})
+        self.servir({"/ordre": self.ordre, "/courrier": self.courrier, "/clic": self.clic, "/parle": self.parle, "/voix": self.ecouter, "/abonner": self.abonner})
 
     def recu(self, limite):
         taille = self.headers.get("Content-Length", "")
@@ -344,8 +373,35 @@ class Porte(BaseHTTPRequestHandler):
         self.rendre(json.dumps({"name": nom, "short_name": nom, "lang": "fr", "display": "standalone", "orientation": "any", "start_url": "/", "background_color": "#0a0a0c", "theme_color": "#0a0a0c",
                                 "icons": [{"src": f"/icone-{c}.png?v={version()}", "sizes": f"{c}x{c}", "type": "image/png"} for c in (180, 512)]}).encode(), "application/manifest+json", garder=True)
 
+    def ouvrier(self, _):
+        """Ce qui se réveille sur le téléphone quand une notification arrive."""
+        self.rendre(_page("sw.js").decode().replace("{{nom}}", json.dumps(profil.assistant())[1:-1]).encode(), "text/javascript; charset=utf-8")
+
+    def abonner(self, _):
+        abonnement = self.objet().get("abonnement")
+        try:
+            notifier.abonner(abonnement) if abonnement else notifier.desabonner()
+        except (ValueError, AttributeError, TypeError):
+            raise Refus(400) from None
+        prive = memoire.reglage("prive") == "oui"
+        if abonnement and not prive:
+            threading.Thread(target=essayer, daemon=True).start()
+        self.rendre(json.dumps({"prive": prive}).encode())
+
     def dessin(self, _):
         self.rendre(icone(512 if "512" in self.path else 180), "image/png", garder=True)
+
+    def parti(self):
+        """Vrai s'il vient de quitter l'application. Il n'écrit jamais ici : ce qui arrive est sa fin, ou un message de service du chiffrement, sans importance."""
+        if not select.select([self.connection], [], [], 0)[0]:
+            return False
+        self.connection.settimeout(0)
+        try:
+            return not self.connection.recv(1)
+        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+            return False
+        finally:
+            self.connection.settimeout(self.timeout)
 
     def fil(self, demande):
         """Tout ce qui bouge, poussé dès que ça change : messages, humeur, accord, cartes."""
@@ -356,6 +412,7 @@ class Porte(BaseHTTPRequestHandler):
         try:
             self.entetes(200, "text/event-stream; charset=utf-8")
             _vu = time.monotonic()
+            _ouverts.add(id(self))
             pousser = lambda nom, objet: self.wfile.write(f"event: {nom}\ndata: {json.dumps(objet, ensure_ascii=False)}\n\n".encode())
             derniere = self.server.carte()[0]
             vue = derniere if vue is None else vue
@@ -364,6 +421,8 @@ class Porte(BaseHTTPRequestHandler):
             pousser("debut", {"version": version(), "nom": profil.assistant(), "toi": profil.utilisateur(), "idees": idees(), "ecrans": ecrans, "carte": derniere, "sure": adresse() if SUR else None})
             tour, avant, vif, attendu, battement = 0, None, None, None, time.monotonic()
             while True:
+                if self.parti():
+                    raise ConnectionAbortedError
                 if tour % 3 == 0:
                     nouveaux = memoire.echanges_depuis(depuis)
                     if nouveaux or not tour:
@@ -376,7 +435,9 @@ class Porte(BaseHTTPRequestHandler):
                     pousser("avenir", prevu)
                 if (humeur := self.server.etat()) != vif or tour % 3 == 0:
                     vif, accord, en_ligne = humeur, memoire.reglage("accord"), cerveau.fournisseur() is not None
-                etat = {**vif, "en_ligne": en_ligne, "accord": json.loads(accord) if accord else None}
+                if tour % 9 == 0:
+                    porte, abonne = tenue(), notifier.abonne()
+                etat = {**vif, "tenue": porte, "abonne": abonne, "en_ligne": en_ligne, "accord": json.loads(accord) if accord else None}
                 if etat != avant:
                     pousser("etat", etat)
                     avant = etat
@@ -391,6 +452,7 @@ class Porte(BaseHTTPRequestHandler):
                 tour += 1
                 time.sleep(.12)
         finally:
+            _ouverts.discard(id(self))
             _places.release()
 
     def ecran(self, demande):

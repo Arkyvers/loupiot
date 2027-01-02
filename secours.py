@@ -25,6 +25,11 @@ echanges = deque(maxlen=3)  # (demande, réponse) : seulement ce qui est déjà 
 _sature = 0  # jusqu'à quand le modèle de ce PC est tenu pour bloqué
 SILENCE = 8  # secondes sans un mot : NVIDIA est saturé. Mesuré le 25/12/2026 : 37 s avant le premier mot au lieu de 0,3 ; une fois parti, jamais plus de 2 s de silence
 _nvidia_sature = 0  # jusqu'à quand on ne l'attend plus pour les gestes
+_mot_a_mot = True  # Cloudflare envoie sa réponse au fil de l'eau : premiers mots à 1,3 s au lieu de 1,7 (un essai, le 28/12/2026). Sa documentation dit que ce n'est pas prévu avec un format imposé : s'il refuse un jour, faux jusqu'au prochain démarrage
+
+
+class Abandon(RuntimeError):
+    """L'utilisateur a repris la parole : cette réponse ne sert plus, et le modèle de ce PC n'a pas à prendre la suite."""
 
 
 def cle_nvidia():
@@ -41,11 +46,30 @@ def pret():
     return nemotron() or memoire.reglage("prive") != "oui" and bool(coffre.lire("secours"))
 
 
-def _envoyer(compte, jeton, consigne, texte, forme, longueur, delai, modele=MISTRAL):
+def _envoyer(compte, jeton, consigne, texte, forme, longueur, delai, modele=MISTRAL, suivre=None, arret=None):
+    """`suivre` reçoit la réponse pendant qu'elle s'écrit, et `arret()` l'interrompt. Si Cloudflare n'en veut pas, elle vient d'un bloc."""
+    global _mot_a_mot
     corps = {"messages": [{"role": "system", "content": profil.personnaliser(consigne)}, {"role": "user", "content": profil.personnaliser(texte)}],
              "max_tokens": longueur, "temperature": .2, **({"guided_json": forme} if forme else {})}
-    requete = urllib.request.Request(ADRESSE.format(compte, modele), json.dumps(corps).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {jeton}"})
-    with urllib.request.urlopen(requete, timeout=delai) as recu:
+    requete = lambda plus={}: urllib.request.Request(ADRESSE.format(compte, modele), json.dumps({**corps, **plus}).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {jeton}"})
+    if suivre and _mot_a_mot:
+        try:
+            ecrit = ""
+            with urllib.request.urlopen(requete({"stream": True}), timeout=delai) as recu:
+                for mot in colibri.mots(recu):
+                    if arret and arret():
+                        raise Abandon("abandonné")
+                    if mot:
+                        ecrit += mot
+                        suivre(ecrit)
+            if ecrit:
+                return ecrit
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 405, 415, 422, 501):
+                raise  # un compte refusé ou épuisé : redemander autrement n'y changerait rien
+        _mot_a_mot = False
+        print("Cloudflare : pas de mot à mot, la réponse viendra d'un bloc.")
+    with urllib.request.urlopen(requete(), timeout=delai) as recu:
         reponse = json.load(recu)["result"]["response"]
     return reponse if isinstance(reponse, str) else json.dumps(reponse, ensure_ascii=False)
 
@@ -108,11 +132,11 @@ def agir(consigne, texte, intime=False, relais=False):
         raise RuntimeError(f"Mains en ligne indisponibles ({getattr(e, 'code', type(e).__name__)})") from None
 
 
-def demander(consigne, texte, forme=None, longueur=700, delai=20):
+def demander(consigne, texte, forme=None, longueur=700, delai=20, suivre=None, arret=None):
     try:
         if nemotron():
             return _envoyer_nvidia(consigne, texte, forme, longueur, min(delai, 12))
-        return _envoyer(*json.loads(coffre.lire("secours")), consigne, texte, forme, longueur, delai)
+        return _envoyer(*json.loads(coffre.lire("secours")), consigne, texte, forme, longueur, delai, suivre=suivre, arret=arret)
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RuntimeError(f"Secours en ligne indisponible ({getattr(e, 'code', type(e).__name__)})") from None
 
@@ -122,10 +146,12 @@ def ou_pc(sur_pc, en_ligne):
     global _sature
     if not en_ligne or not pret():
         return sur_pc()
-    d_abord = nemotron() or initiative.presence()[1] or time.monotonic() < _sature
+    d_abord = nemotron() or initiative.carte_prise() or time.monotonic() < _sature
     if d_abord:
         try:
             return en_ligne()
+        except Abandon:
+            raise
         except (RuntimeError, ValueError) as e:
             print("Secours :", e if isinstance(e, RuntimeError) else type(e).__name__)
     try:

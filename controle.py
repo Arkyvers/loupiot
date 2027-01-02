@@ -1,5 +1,6 @@
 """Agir dans les fenêtres de Windows. L'assistant lit les vrais boutons et champs (UI Automation), pas une image : c'est exact, rapide,
 et la souris de l'utilisateur reste libre. Les curseurs visibles sont ceux de l'assistant ; plusieurs peuvent travailler à la fois."""
+import ctypes
 import json
 import math
 import os
@@ -21,12 +22,15 @@ import win32process
 
 import cerveau
 import gestes as memoire_gestes
+import jeux
 import secours
+import toucher
 
 comtypes.client.GetModule("UIAutomationCore.dll")
 from comtypes.gen import UIAutomationClient as UIA  # noqa: E402
 
 ETAPES_MAX, ELEMENTS_MAX, CURSEURS_MAX = 12, 140, 3
+NAVIGATEURS = {"msedge", "chrome", "firefox", "brave", "opera", "opera_gx", "vivaldi", "zen", "arc", "librewolf"}
 MODELE = "haiku"  # deux fois plus rapide, et aussi juste sur Bancs/curseurs.py ; le jugement garde le plus fin
 TYPES = {50000: "bouton", 50002: "case", 50003: "liste", 50004: "champ", 50005: "lien", 50007: "élément", 50011: "menu", 50013: "option", 50015: "curseur", 50019: "onglet",
          50020: "texte", 50024: "branche", 50029: "ligne", 50030: "document", 50031: "bouton"}
@@ -120,11 +124,18 @@ def _uia():
         comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
         local.u = comtypes.client.CreateObject(UIA.CUIAutomation8, interface=UIA.IUIAutomation2)
         local.u.ConnectionTimeout = local.u.TransactionTimeout = 3000  # une application figée ne nous fige pas
+        local.u.AutoSetFocus = False  # un geste ne lui vole pas son clavier, et n'attend pas que la fenêtre passe devant
         local.cache = local.u.CreateCacheRequest()
         for propriete in (30001, 30003, 30005, 30010, 30019, 30028, 30031, 30034, 30036, 30041, 30043, 30045, 30046, 30079, 30086):
             local.cache.AddProperty(propriete)
         local.filtre = local.u.CreateAndCondition(local.u.CreatePropertyCondition(30022, False), local.u.ControlViewCondition)
     return local.u
+
+
+CLAUDE = re.compile(r"claude\.exe", re.I)  # l'application de Claude, chez Untel : Nova y dépose ses messages (instructions.py)
+# La phrase grise d'un champ vide, que Windows donne parfois comme son texte. Un vrai brouillon pris pour elle ne partirait pas : ce qui est écrit est relu avant l'envoi.
+GRIS = re.compile(r"(?:r[ée]pon\w*|reply|message|[ée]cri\w*|type|tape\w*|demande\w*|ask|d[ée]cri\w*|describe)\b[^\n]{0,60}(?:…|\.\.\.)|[^\n]{0,30} / [^\n]{0,60}comman\w+", re.I)
+AUTORISE = re.compile(r"\b(?:autoris|allow|approuv|approve|accept|toujours|always|ignorer les autor|bypass)", re.I)
 
 
 def programme(fenetre):
@@ -174,7 +185,7 @@ def lire(fenetre):
         time.sleep(.15)
 
 
-def _lire(fenetre):
+def _lire(fenetre, limite=ELEMENTS_MAX):
     """Les éléments visibles : [dict(n, type, nom, valeur, cadre, secret, objet)]. Le contenu d'un champ secret n'est jamais lu."""
     trouves = _uia().ElementFromHandle(fenetre).FindAllBuildCache(4, local.filtre, local.cache)
     elements, vus = [], set()
@@ -193,10 +204,29 @@ def _lire(fenetre):
         elif genre in ("option", "onglet") and e.GetCachedPropertyValue(30079):
             valeur = "choisi"
         elements.append(dict(type="secret" if secret else genre, nom=nom, valeur=valeur, cadre=cadre, secret=secret, objet=e))
-    if len(elements) > ELEMENTS_MAX:  # sur une page chargée, ce qui s'actionne compte plus que le texte
-        actifs = [e for e in elements if e["type"] != "texte"][:ELEMENTS_MAX - 30]
+    if limite and len(elements) > limite:  # sur une page chargée, ce qui s'actionne compte plus que le texte
+        actifs = [e for e in elements if e["type"] != "texte"][:limite - 30]
         elements = [e for e in elements if any(e is a for a in actifs)] + [e for e in elements if e["type"] == "texte"][:30]
     return [e | {"n": n} for n, e in enumerate(elements, 1)]
+
+
+def _lire_avec_menus(fenetre):
+    """Tout ce qui se touche, et les menus qu'elle vient d'ouvrir : pour Windows, un menu déroulé est une autre fenêtre du même programme."""
+    numero, menus = win32process.GetWindowThreadProcessId(fenetre)[1], []
+
+    def voir(f, _):
+        if f != fenetre and win32gui.IsWindowVisible(f) and win32process.GetWindowThreadProcessId(f)[1] == numero and win32gui.GetWindowLong(f, win32con.GWL_STYLE) & win32con.WS_POPUP:
+            g, h, d, b = win32gui.GetWindowRect(f)
+            if d - g > 30 and b - h > 14 and not win32gui.GetWindowLong(f, win32con.GWL_EXSTYLE) & win32con.WS_EX_TRANSPARENT:
+                menus.append(f)
+    win32gui.EnumWindows(voir, None)
+    elements = []
+    for f in menus[:4]:
+        try:
+            elements += _lire(f, None)
+        except comtypes.COMError:
+            continue  # il vient de se refermer
+    return elements + _lire(fenetre, None)
 
 
 def decrire(elements):
@@ -266,6 +296,21 @@ def ecrire(e, texte, fenetre):
         pyperclip.copy(ancien)
 
 
+class _Touche(ctypes.Structure):  # KEYBDINPUT, complété à la taille d'INPUT
+    _fields_ = [("genre", ctypes.c_ulong), ("code", ctypes.c_ushort), ("lettre", ctypes.c_ushort), ("drapeaux", ctypes.c_ulong), ("moment", ctypes.c_ulong), ("plus", ctypes.c_size_t), ("reste", ctypes.c_ulonglong)]
+
+
+def taper(texte):
+    """Écrit là où est le curseur de texte, lettre par lettre, sans toucher au presse-papiers ni à ce qui est déjà écrit."""
+    lettres = " ".join(texte.split()).encode("utf-16-le")  # jamais de retour à la ligne : dans une messagerie, il enverrait
+    codes = [int.from_bytes(lettres[k:k + 2], "little") for k in range(0, len(lettres), 2)]
+    for debut in range(0, len(codes), 40):
+        envoi = [(c, f) for c in codes[debut:debut + 40] for f in (4, 4 | 2)]  # KEYEVENTF_UNICODE, puis relâchée
+        touches = (_Touche * len(envoi))(*(_Touche(1, 0, c, f, 0, 0, 0) for c, f in envoi))
+        ctypes.windll.user32.SendInput(len(envoi), touches, ctypes.sizeof(_Touche))
+        time.sleep(.01)
+
+
 def defiler(e, sens, fenetre):
     if e["objet"].GetCachedPropertyValue(30034):
         _uia()
@@ -309,9 +354,10 @@ def _nomme(titre, cases):
 
 
 class Controle:
-    """`accord(question)` demande à l'utilisateur ; `curseurs(liste)` les dessine à l'écran ; `dire(phrase)` le prévient d'une attente."""
-    def __init__(self, accord, curseurs, dire=lambda phrase: None):
-        self.accord, self.curseurs, self.dire = accord, curseurs, dire
+    """`accord(question)` demande à l'utilisateur ; `curseurs(liste)` les dessine à l'écran ; `dire(phrase)` le prévient d'une attente ; `numeros(liste)` pose des pastilles sur ce qui se clique."""
+    def __init__(self, accord, curseurs, dire=lambda phrase: None, numeros=lambda liste: None):
+        self.accord, self.curseurs, self.dire, self.numeros = accord, curseurs, dire, numeros
+        self.vus = -1e9, None, {}  # les pastilles affichées : (quand, sur quelle fenêtre, {numéro: élément})
         self.arret, self.cerveau = threading.Event(), cerveau.Cerveau(CONSIGNE, MODELE)
         self.places, self.ecrit = {}, ""  # le nom du dernier champ rempli
 
@@ -325,6 +371,10 @@ class Controle:
         nom = e["nom"][:50] if e else ""
         if self._stop():
             return "arrêté"
+        if self._refus(fenetre):  # la page est peut-être devenue une banque, ou un jeu vient de démarrer
+            return f"« {nom or texte} » : je n'agis pas ici"
+        if e and nature == "cliquer" and AUTORISE.search(e["nom"]) and CLAUDE.match(programme(fenetre)):
+            return f"« {nom} » : à l'utilisateur seul d'autoriser Claude"
         if e:
             gauche, haut, droite, bas = e["cadre"]
             x, y = (gauche + droite) // 2, (haut + bas) // 2
@@ -468,6 +518,285 @@ class Controle:
             return None
         finally:
             self.curseurs([])
+
+    # --- Les gestes directs (toucher.py) : aucun cerveau, rien ne quitte le PC
+
+    AFFICHES = 25  # secondes : ensuite les pastilles s'en vont
+
+    def numeros_affiches(self):
+        return time.monotonic() - self.vus[0] < self.AFFICHES
+
+    @staticmethod
+    def _refus(fenetre):
+        """Pourquoi il ne touche pas à cette fenêtre, ou None. Relu avant chaque geste : elle peut changer en route."""
+        if INTERDITES.search(programme(fenetre)):
+            return "Je n'agis pas dans cette fenêtre : banque, mots de passe et consoles restent à toi."
+        if jeux.en_cours():
+            return "Pendant un jeu, je ne touche ni au clavier ni à la souris."
+        return None
+
+    def _chercher(self, d, fenetre, secondes=2.5):
+        """(l'élément qu'il nomme, ceux entre lesquels on hésite, tout ce qui est lu). La première lecture d'un navigateur est presque vide : on relit."""
+        fin, elements, hesite = time.monotonic() + secondes, [], []
+        while not self._stop():
+            try:
+                elements = _lire_avec_menus(fenetre) or elements
+            except comtypes.COMError:
+                pass  # la page vient d'être remplacée
+            e, hesite = toucher.choisir(d, elements)
+            if e or hesite and not d["rang"] or time.monotonic() > fin:
+                return e, hesite, elements
+            time.sleep(.2)
+        return None, [], elements
+
+    def _numeroter(self, fenetre, elements):
+        """Une pastille sur chaque chose qui se clique, de haut en bas. Deux choses au même endroit n'en font qu'une."""
+        pris, places = {}, []
+        for e in sorted(elements, key=lambda e: (e["cadre"][1] // 14, e["cadre"][0])):
+            g, h, d, b = e["cadre"]
+            x, y = (g + d) // 2, (h + b) // 2
+            if e["type"] not in toucher.ACTIFS or e["secret"] or any(abs(x - X) < 16 and abs(y - Y) < 12 for X, Y in places):
+                continue
+            places.append((x, y))
+            pris[len(pris) + 1] = e
+            if len(pris) == 99:
+                break
+        self.vus = time.monotonic() if pris else -1e9, fenetre, pris
+        self.numeros([dict(n=n, x=e["cadre"][0], y=(e["cadre"][1] + e["cadre"][3]) // 2) for n, e in pris.items()])
+        return pris
+
+    def _cliquer_sur(self, elements, fenetre):
+        """Un geste par élément ; les cases se cochent à plusieurs curseurs en même temps. Rend ce qui s'est passé."""
+        numeros = dict(enumerate(elements, 1))
+        return self._jouer([dict(curseur=1, geste="cliquer", element=n, texte="") for n in numeros], numeros, fenetre)
+
+    def toucher(self, demandes):
+        """Fait ces gestes tout de suite. Rend la phrase vraie à dire : ce qu'il a fait, pas ce que cela a donné. Vide si cela se voit tout seul."""
+        self.arret.clear()
+        fenetre = self.vus[1] if demandes[0]["quoi"] == "numero" else cible()
+        if not fenetre or not win32gui.IsWindow(fenetre):
+            return "Je ne vois aucune fenêtre où agir. Ouvre-la d'abord."
+        if refus := self._refus(fenetre):
+            return refus
+        self.places, self.ecrit = {}, ""
+        try:
+            return getattr(self, "_" + {"cliquer": "pointer", "ecrire": "remplir", "chercher": "rechercher", "defiler": "parcourir", "touches": "raccourci", "numeros": "pastilles", "numero": "pastille"}[demandes[0]["quoi"]])(demandes, fenetre)
+        except PermissionError:
+            return "C'est un champ secret : toi seul peux le remplir."
+        except (RuntimeError, OSError, ValueError, comtypes.COMError, pywintypes.error) as x:
+            print("Geste direct :", type(x).__name__, x)
+            return "Je n'ai pas réussi à agir dans cette fenêtre."
+        finally:
+            self.curseurs([])
+
+    @staticmethod
+    def _champ_de_claude(fenetre):
+        """Le champ où l'on écrit à Claude, ou None. La première lecture d'une application de ce genre est presque vide : on relit."""
+        for _ in range(4):
+            champs = [e for e in _lire(fenetre, None) if e["type"] == "champ" and re.search(r"prompt|message|r[ée]pon|reply|[ée]cri", e["nom"], re.I)]
+            if champs:
+                return max(champs, key=lambda e: e["cadre"][3])  # le plus bas : au-dessus, ce serait un ancien message qu'on corrige
+            time.sleep(.3)
+        return None
+
+    def ecrire_a_claude(self, texte):
+        """Dépose ce message dans la conversation ouverte chez Claude et l'envoie, après son accord. Il ne part que s'il est écrit mot pour mot, et jamais par-dessus un message commencé."""
+        self.arret.clear()
+        texte, fenetre = " ".join(texte.split()), None
+        if jeux.en_cours():
+            return "Pendant un jeu, je ne touche ni au clavier ni à la souris."
+        trouvees = []
+        win32gui.EnumWindows(lambda f, _: trouvees.append(f) if win32gui.IsWindowVisible(f) and win32gui.GetWindowText(f) and CLAUDE.match(programme(f)) else None, None)
+        if not trouvees:
+            return "L'application de Claude n'est pas ouverte. Ouvre-la, puis redis-le-moi."
+        fenetre = trouvees[0]
+        titre = win32gui.GetWindowText(fenetre)
+        ou = re.sub(r"\s*[-–—|]?\s*Claude$", "", titre).strip()
+        if not self.accord(f"J'envoie à Claude{f', dans « {ou[:60]} »' if ou else ''} : {texte}"):
+            return "D'accord, je n'envoie rien."
+        nue = lambda t: "" if GRIS.fullmatch(t.strip()) else re.sub(r"\W+", "", t).lower()
+        try:
+            with clavier:
+                if win32gui.IsIconic(fenetre):
+                    win32gui.ShowWindow(fenetre, win32con.SW_RESTORE)
+                _devant(fenetre)
+                champ = self._champ_de_claude(fenetre)
+                if not champ:
+                    return "Je ne trouve pas où écrire dans l'application de Claude. Je n'ai rien envoyé."
+                if nue(champ["valeur"]):
+                    return "Tu as déjà commencé un message à Claude : je n'y touche pas."
+                if win32gui.GetWindowText(fenetre) != titre:
+                    return "La conversation a changé entre-temps. Je n'ai rien envoyé."
+                g, h, d, b = champ["cadre"]
+                self.curseurs([dict(id=1, x=min(g + 60, d), y=(h + b) // 2, clic=True, texte="Claude")])
+                champ["objet"].SetFocus()
+                time.sleep(.35)
+                if _uia().GetFocusedElement().CurrentName != champ["nom"]:
+                    return "Je n'arrive pas à me placer dans le champ de Claude. Je n'ai rien envoyé."
+                taper(texte)
+                time.sleep(.4)
+                ecrit = self._champ_de_claude(fenetre)
+                if self._stop() or not ecrit or nue(ecrit["valeur"])[:120] != nue(texte[:160])[:120] or win32gui.GetForegroundWindow() != fenetre:
+                    return "Le message ne s'est pas écrit comme il faut, je ne l'envoie pas. Regarde chez Claude."
+                pyautogui.press("enter", _pause=False)
+                limite = time.monotonic() + 2
+                while time.monotonic() < limite:
+                    time.sleep(.2)
+                    if (reste := self._champ_de_claude(fenetre)) and not nue(reste["valeur"]):
+                        return "C'est envoyé à Claude."
+                return "Le message est écrit chez Claude, mais il n'est pas parti. Appuie sur Entrée."
+        except (RuntimeError, OSError, comtypes.COMError, pywintypes.error) as x:
+            print("Message à Claude :", type(x).__name__, x)
+            return "Je n'ai pas réussi à écrire à Claude. Je n'ai rien envoyé."
+        finally:
+            self.curseurs([])
+
+    def _pastilles(self, _, fenetre):
+        _, _, elements = self._chercher(dict(nom="\0", rang=0, genre=""), fenetre, .8)
+        return "Dis-moi le numéro." if self._numeroter(fenetre, elements) else "Je ne vois rien à cliquer dans cette fenêtre."
+
+    def _pastille(self, demandes, fenetre):
+        e = self.vus[2].get(demandes[0]["n"])
+        if not e:
+            return f"Il n'y a pas de numéro {demandes[0]['n']}."
+        self.vus = -1e9, None, {}
+        self.numeros([])
+        return self._dit(self._cliquer_sur([e], fenetre), [e])
+
+    @staticmethod
+    def _dit(faits, elements):
+        """Seulement ce qui est sûr : « J'ai cliqué sur Fichier »."""
+        noms = [e["nom"][:60] or e["type"] for e, f in zip(elements, faits) if f.endswith(": fait")]
+        if not noms:
+            if any("d'autoriser Claude" in f for f in faits):
+                return "Ça, c'est une autorisation pour Claude : toi seul peux la donner."
+            return "D'accord, je n'y touche pas." if any("refusé" in f for f in faits) else "Je m'arrête." if "arrêté" in faits else "Ça n'a pas voulu se cliquer."
+        liste = " et ".join(filter(None, (", ".join(noms[:-1]), noms[-1])))
+        return f"J'ai cliqué sur {liste}." + (" Le reste n'a pas marché." if len(noms) < len(elements) else "")
+
+    def _pointer(self, demandes, fenetre):
+        tout, faits, touches, deja = demandes[0].get("tout"), [], [], []
+        if len(demandes) > 1:  # « Pain et beurre » peut être le nom d'une seule case
+            e, _, _ = self._chercher({**demandes[0], "nom": re.sub("^(?:le |la |les |l')", "", tout), "rang": 0}, fenetre, .3)
+            if e and toucher._nue(e["nom"]) == re.sub("^(?:le |la |les |l')", "", tout):
+                demandes = [{**demandes[0], "nom": toucher._nue(e["nom"])}]
+        cases = all(d["genre"] == "case" for d in demandes)
+        for k, d in enumerate(demandes):
+            e, hesite, elements = self._chercher(d, fenetre)
+            if not e:
+                if touches and cases:
+                    faits += self._cliquer_sur(touches, fenetre)
+                quoi = d["nom"] or f"{'le dernier' if d['rang'] < 0 else 'le numéro ' + str(d['rang'])}"
+                if self._stop():
+                    return "Je m'arrête."
+                montres = self._numeroter(fenetre, hesite if hesite and not d["rang"] else elements)
+                return (f"J'en vois {len(montres)} pour « {quoi} »." if hesite and not d["rang"] else f"Je ne vois pas « {quoi} » ici.") + (" Dis-moi le numéro." if montres else "")
+            if "coche" in d and e["valeur"] == ("coché" if d["coche"] else "décoché"):
+                deja.append(e["nom"])
+                continue
+            touches.append(e)
+            if not cases:  # un menu s'ouvre : le suivant n'apparaît qu'après
+                faits += self._cliquer_sur([e], fenetre)
+                if not faits[-1].endswith(": fait"):
+                    break
+                if k + 1 < len(demandes):
+                    time.sleep(.25)
+        if cases and touches:
+            faits = self._cliquer_sur(touches, fenetre)
+        if deja and not touches:
+            return f"{' et '.join(deja)[:80]} : c'est déjà comme ça."
+        if cases and all(f.endswith(": fait") for f in faits):
+            return f"{'Coché' if demandes[0].get('coche', True) else 'Décoché'} : {', '.join(e['nom'][:40] for e in touches)}."
+        return self._dit(faits, touches)
+
+    def _raccourci(self, demandes, fenetre):
+        if programme(fenetre).split(".exe")[0].lower() not in NAVIGATEURS:
+            return "Il me faut ton navigateur devant pour ça."
+        g, h, d, _ = win32gui.GetWindowRect(fenetre)
+        self.curseurs([dict(id=1, x=(g + d) // 2, y=h + 46, clic=True, texte="")])
+        time.sleep(.2)
+        with clavier:
+            _devant(fenetre)
+            pyautogui.hotkey(*demandes[0]["touches"], _pause=False)
+        return demandes[0]["dit"]
+
+    def _parcourir(self, demandes, fenetre):
+        """La page descend ou remonte ; un curseur accompagne le mouvement."""
+        sens, (g, h, d, b) = demandes[0]["sens"], win32gui.GetWindowRect(fenetre)
+        bas, x = sens in ("bas", "fin"), d - (d - g) // 8
+        place = lambda part: dict(id=1, x=x, y=int(h + (b - h) * part), clic=False, texte="")
+        self.curseurs([place(.38 if bas else .62)])
+        defilables = [e for e in _lire(fenetre, None) if e["objet"].GetCachedPropertyValue(30034)]
+        time.sleep(.12)
+        self.curseurs([place(.7 if bas else .3)])
+        for e in sorted(defilables, key=lambda e: -(e["cadre"][2] - e["cadre"][0]) * (e["cadre"][3] - e["cadre"][1]))[:1]:
+            motif = _motif(e["objet"], 10004, UIA.IUIAutomationScrollPattern)
+            if motif and motif.CurrentVerticallyScrollable:
+                motif.SetScrollPercent(-1, 100 if bas else 0) if sens in ("fin", "debut") else motif.Scroll(2, 3 if bas else 0)  # 2 : pas de côté ; 3 et 0 : une page
+                time.sleep(.2)
+                return ""
+        with clavier:
+            _devant(fenetre)
+            pyautogui.press({"bas": "pagedown", "haut": "pageup", "fin": "end", "debut": "home"}[sens], _pause=False)
+        time.sleep(.2)
+        return ""
+
+    def _rechercher(self, demandes, fenetre):
+        texte, champ = demandes[0]["texte"], None
+        for essai in range(2):
+            _, _, elements = self._chercher(dict(nom="\0", rang=0, genre=""), fenetre, .4)
+            champs = [e for e in elements if e["type"] in ("champ", "liste") and RECHERCHE.search(e["nom"] + e["valeur"]) and not re.search(r"adresse|address", e["nom"], re.I)]
+            if champs:
+                champ = max(champs, key=lambda e: e["cadre"][2] - e["cadre"][0])
+                break
+            loupe = next((e for e in elements if e["type"] in ("bouton", "lien") and re.match(r"(?:recherche|search)", e["nom"], re.I)), None)
+            if essai or not loupe:
+                montres = self._numeroter(fenetre, elements)
+                return "Je ne vois pas où chercher sur cette page." + (" Dis-moi le numéro du champ." if montres else "")
+            self._cliquer_sur([loupe], fenetre)
+            time.sleep(.5)
+        fait = self._geste(dict(curseur=1, geste="ecrire", element=1, texte=texte), {1: champ}, fenetre)
+        if not fait.endswith(": fait"):
+            return "Je n'arrive pas à écrire dans ce champ."
+        self.ecrit = "recherche"
+        return f"Je cherche {texte}." if self._geste(dict(curseur=1, geste="touche", element=None, texte="entree"), {}, fenetre).endswith(": fait") else f"J'ai écrit {texte}. Appuie sur Entrée."
+
+    def _remplir(self, demandes, fenetre):
+        """Écrit dans le champ qu'il nomme, ou là où est son curseur de texte. Ce qui est déjà écrit dans un document n'est jamais remplacé."""
+        d, texte = demandes[0], demandes[0]["texte"][:2000]
+        if d["champ"]:
+            _, _, elements = self._chercher(dict(nom="\0", rang=0, genre=""), fenetre, .4)
+            champs = [e for e in elements if e["type"] in ("champ", "liste", "document", "secret") and not (e["type"] == "document" and len(e["valeur"]) > 400)]
+            e, hesite = toucher.choisir(dict(nom=d["champ"], rang=0, genre=""), champs)
+            if not e and RECHERCHE.search(d["champ"]):
+                e = next((c for c in champs if RECHERCHE.search(c["nom"])), None)
+            if not e:
+                montres = self._numeroter(fenetre, hesite or champs)
+                return f"Je ne vois pas le champ « {d['champ']} »." + (" Dis-moi le numéro, puis « écris ici »." if montres else "")
+            if e["secret"]:
+                raise PermissionError
+            if e["valeur"] and (e["type"] == "document" or len(e["valeur"]) > 60 or e["cadre"][3] - e["cadre"][1] > 54):  # un texte y est déjà, sur plusieurs lignes : on l'ajoute, on ne l'écrase pas
+                e["objet"].SetFocus()
+            else:
+                fait = self._geste(dict(curseur=1, geste="ecrire", element=1, texte=texte), {1: e}, fenetre)
+                if fait.endswith(": fait") and d["valider"]:
+                    self._geste(dict(curseur=1, geste="touche", element=None, texte="entree"), {}, fenetre)
+                return f"J'ai écrit {texte[:60]}." if fait.endswith(": fait") else "Je n'arrive pas à écrire dans ce champ."
+        with clavier:
+            _devant(fenetre)
+            ou = _uia().GetFocusedElement()
+            if ou.CurrentIsPassword:
+                raise PermissionError
+            if ou.CurrentControlType not in (50004, 50030, 50003):  # champ, document, liste où l'on écrit
+                return "Clique d'abord là où je dois écrire, puis redis-le-moi."
+            r = ou.CurrentBoundingRectangle
+            self.curseurs([dict(id=1, x=min(r.left + 60, r.right), y=min(r.top + 24, r.bottom), clic=True, texte="")])
+            time.sleep(.2)
+            taper(texte)
+            self.ecrit = ou.CurrentName or ""
+        if d["valider"]:
+            self._geste(dict(curseur=1, geste="touche", element=None, texte="entree"), {}, fenetre)
+        return f"J'ai écrit {texte[:60]}."
 
     def piloter(self, tache):
         self.arret.clear()

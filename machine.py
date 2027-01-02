@@ -32,7 +32,11 @@ SITES = {  # le nom dit, sans espace ni accent
     "laposte": "https://www.laposte.fr/", "github": "https://github.com/", "chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/", "meteofrance": "https://meteofrance.com/"}
 MOTEURS = {"google": "https://www.google.com/search?q={}", "google images": "https://www.google.com/search?udm=2&q={}", "youtube": "https://www.youtube.com/results?search_query={}", "wikipedia": "https://fr.wikipedia.org/w/index.php?search={}",
            "google maps": "https://www.google.com/maps/search/{}", "maps": "https://www.google.com/maps/search/{}", "amazon": "https://www.amazon.fr/s?k={}", "leboncoin": "https://www.leboncoin.fr/recherche?text={}",
-           "le bon coin": "https://www.leboncoin.fr/recherche?text={}", "qwant": "https://www.qwant.com/?q={}", "duckduckgo": "https://duckduckgo.com/?q={}"}
+           "le bon coin": "https://www.leboncoin.fr/recherche?text={}", "qwant": "https://www.qwant.com/?q={}", "duckduckgo": "https://duckduckgo.com/?q={}",
+           "steam": "https://store.steampowered.com/search/?term={}", "twitch": "https://www.twitch.tv/search?term={}", "netflix": "https://www.netflix.com/search?q={}", "allocine": "https://www.allocine.fr/rechercher/?q={}",
+           "marmiton": "https://www.marmiton.org/recettes/recherche.aspx?aqt={}", "reddit": "https://www.reddit.com/search/?q={}", "github": "https://github.com/search?q={}", "tiktok": "https://www.tiktok.com/search?q={}",
+           "pinterest": "https://www.pinterest.fr/search/pins/?q={}", "cdiscount": "https://www.cdiscount.com/search/10/{}.html", "ebay": "https://www.ebay.fr/sch/i.html?_nkw={}"}
+BIEN_ECRIT = {"youtube": "YouTube", "wikipedia": "Wikipédia", "allocine": "AlloCiné", "github": "GitHub", "tiktok": "TikTok", "ebay": "eBay", "duckduckgo": "DuckDuckGo", "leboncoin": "Leboncoin", "le bon coin": "Leboncoin"}
 DOMAINE = re.compile(r"(?:[a-z0-9-]+\.)+(?:fr|com|org|net|io|eu|tv|be|ch|ca|co|app|dev|info)")
 LECTEURS = {"Spotify": "spotify.exe", "Deezer": "deezer.exe", "Apple Music": "applemusic.exe", "Amazon Music": "amazon music.exe"}
 _applications = (-1e9, [])
@@ -79,7 +83,7 @@ def web(quoi, site=""):
         return f"Voilà {quoi}."
     nom = normaliser(str(site or "internet")).strip()
     os.startfile(MOTEURS.get(nom, MOTEURS["google"]).format(quote_plus(quoi)))
-    return f"Voilà ce que je trouve sur {nom.title().replace('Youtube', 'YouTube') if nom in MOTEURS else 'Internet'} pour « {quoi} »."
+    return f"Voilà ce que je trouve sur {BIEN_ECRIT.get(nom, nom.title()) if nom in MOTEURS else 'Internet'} pour « {quoi} »."
 
 
 def capture():

@@ -1,7 +1,6 @@
 """Le loupiot, sa langue à lui : de petits bruits à la place des mots, quand les mots n'apprendraient rien (option « Parler loupiot », éteinte au départ).
 Une seule règle : dans le doute, il parle. Un bruit veut donc toujours dire « c'est fait » ou « je t'ai entendu », jamais « je n'ai pas réussi ».
 Ses sons sont inventés et calculés ici, dans la gamme de ses autres bruits : une petite voix, des bulles, des sifflets. Ils n'imitent aucun film."""
-import io
 import random
 import re
 from datetime import datetime, timedelta
@@ -9,11 +8,11 @@ from datetime import datetime, timedelta
 import numpy as np
 
 import bruits
+import glitch
 import memoire
 import oreille
 import profil
 import tournures
-import voix
 from humeur import FIN
 from Workspace.assistant_local import normaliser
 
@@ -110,9 +109,9 @@ CONFIRME = [(air, re.compile(motif)) for air, motif in (
     ("plus", rf"lumieres? allumees?|j'ai monte le son|je monte le son de la tele|la tele (?:s'allume|reprend)|son de la tele remis|(?:je lance|j'ouvre) {_QUOI}|{_QUOI} s'ouvre sur la tele|{_QUOI} est au premier plan|c'est (?:lance|parti)|tes fenetres sont revenues"),
     ("moins", r"lumieres? eteintes?|j'ai baisse le son|je baisse le son de la tele|j'eteins la tele|son de la tele coupe|son coupe ou remis|tele en pause|c'est en pause|c'est ferme|j'ai ferme l'onglet|minuteur arrete|session verrouillee"),
     ("compris", r"d'accord(?:, (?:plus tard|dix minutes de plus|on laisse|on verra [^:«»?]{2,40}|plus de nouvelles le matin|je (?:n'envoie rien|garde tout|le garde|ne l'ajoute pas|n'y touche pas|reprends|ne change rien|ne filme rien|n'execute rien|ne supprime rien|reste sur l'ecran principal|te lirai les titres le matin|bouge sans bruit)))?|c'est compris|je m'arrete|c'est annule, le pc reste allume"),
-    ("fait", rf"c'est (?:fait|efface)(?:, je pense avec \w+)?|couleur des lumieres changee|lumieres (?:en|a) {_QUOI}|(?:son|luminosite|tele) a \d+(?: pour cent)?|message envoye a {_QUOI}|je l'ai remis comme avant|{_QUOI} est sur l'ecran (?:de (?:gauche|droite)|du (?:milieu|haut|bas))|tache terminee|je te suis d'un ecran a l'autre|voila, tu m'entends bouger|vingt cinq minutes, c'est parti|je ne te derange plus"))]
+    ("fait", rf"c'est (?:fait|efface)(?:, je pense avec \w+)?|couleur des lumieres changee|lumieres (?:en|a) {_QUOI}|(?:son|luminosite|tele) a \d+(?: pour cent)?|message envoye a {_QUOI}|je l'ai remis comme avant|c'est bon, j'ai repris la carte|{_QUOI} est sur l'ecran (?:de (?:gauche|droite)|du (?:milieu|haut|bas))|tache terminee|je te suis d'un ecran a l'autre|voila, tu m'entends bouger|vingt cinq minutes, c'est parti|je ne te derange plus"))]
 ENTIERES = [("plus", re.compile(r"c'est (?:lance|parti) : .+|j'ai lance .+ si ce n'est pas ca, redis le moi autrement"))]  # un titre peut contenir des points
-EXPLIQUE = re.compile(r"c'est (?:pris|garde|arrete)\. .+|c'est fait\. ma prochaine reponse .+|j'ouvre .+ : c'est lui qui lance .+")  # la première fois avec des mots, ensuite il le sait
+EXPLIQUE = re.compile(r"c'est (?:pris|garde|arrete)\. .+|c'est fait(?:, ta carte recupere \d+ gigas?)?\. je la reprends .+|j'ouvre .+ : c'est lui qui lance .+")  # la première fois avec des mots, ensuite il le sait
 
 
 def _plat(phrase):
@@ -176,7 +175,9 @@ OUI = re.compile(rf"(?:parle|reponds?|cause|exprime toi)[rsz]?(?: moi)?(?: (?:ju
                  rf"|(?:parle|fais|reponds|sois)[rsz]?(?: moi)? comme (?:{_COMME})|(?:(?:active|allume|lance|mets(?: toi)?|passe)[rsz]? )?(?:(?:en |le )*mode )(?:loupiot\w*|petits bruits|bips?(?: bips?)?|{_COMME})"
                  r"|(?:tu )?parle[rsz]?(?: moi)? (?:moins|(?:seulement |que |uniquement )*(?:quand|si) (?:c'est |il )?(?:vraiment )?(?:necessaire|utile|important|le faut|faut))|(?:ne )?parle (?:que|seulement) (?:quand|si) (?:c'est |il )?(?:vraiment )?(?:necessaire|utile|important|le faut|faut)"
                  r"|tu parles (?:beaucoup )?trop|arrete de parler (?:pour rien|tout le temps|autant)")
-NON = re.compile(r"(?:re)?parle[rsz]?(?: moi)?(?: (?:avec des (?:vrais )?mots|normalement|comme avant|pour de vrai|vraiment))|remets? (?:les|tes) mots|(?:arrete|enleve|coupe|quitte|desactive|stop|sors)[rsz]?(?: de parler| du)?(?: en| le| ton| de)?(?: mode)? (?:loupiot\w*|petits bruits)|(?:ne )?parle plus (?:en )?loupiot\w*")
+REVIENS = r"(?:re(?:viens?|venir|deviens?|devenir)|remets? toi|sois)"
+NORMAL = rf"{REVIENS}(?: (?:a la|en(?: mode)?))? normale?"
+NON = re.compile(NORMAL + r"|(?:re)?parle[rsz]?(?: moi)?(?: (?:avec des (?:vrais )?mots|normalement|comme avant|pour de vrai|vraiment))|remets? (?:les|tes) mots|(?:arrete|enleve|coupe|quitte|desactive|stop|sors)[rsz]?(?: de parler| du)?(?: en| le| ton| de)?(?: mode)? (?:loupiot\w*|petits bruits)|(?:ne )?parle plus (?:en )?loupiot\w*")
 TRADUIS = re.compile(r"(?:tu (?:as |a )?di[ts] quoi|t'as dit quoi|c'est (?:de|du|dit) quoi|qu'est ce que tu (?:as dit|dis|racontes la|veux dire)|tu veux dire quoi|(?:et )?(?:ca|c'est|qu'est ce que ca) veut dire(?: quoi)?|ca veut dire quoi|tradui(?:s|t|re)(?: moi)?(?: ca)?|(?:dis|redis)(?: le)?(?: moi)?(?: ca)? (?:avec des mots|en francais)|en francais|avec des mots|c'est a dire)")
 
 
@@ -261,9 +262,7 @@ def composer(air, graine=None):
     return bruits.finir(bruits.salle(bruits.melanger(*couches), .13, .26), force), fin, ton
 
 
-def morceaux(air):
-    """Cet air, prêt à jouer comme un morceau de sa voix : (son, secondes, forces toutes les 50 ms, humeur)."""
+def chanter(bande, air):
+    """Cet air, posé sur la bande à la place de sa voix."""
     son, secondes, ton = composer(air)
-    pas = bruits.CADENCE // 20
-    forces = np.abs(son[:len(son) // pas * pas]).mean(1).reshape(-1, pas).mean(1)
-    yield io.BytesIO(voix.en_wav(son, bruits.CADENCE)), secondes, np.clip(forces / (np.percentile(forces, 95) or 1), 0, 1), ton
+    bande.son(glitch.bruit(son, bruits.CADENCE) if glitch.actif() else son, bruits.CADENCE, ton, secondes)

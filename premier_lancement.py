@@ -23,13 +23,7 @@ INSTALLEUR = "https://github.com/ollama/ollama/releases/latest/download/OllamaSe
 TAILLES = {"qwen3.5:9b": 6.6, "qwen3.5:4b": 3.4}  # Go
 
 
-def memoire_graphique():
-    """En Mo ; 0 sans carte NVIDIA."""
-    try:
-        sortie = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return max(int(ligne) for ligne in sortie.split())
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return 0
+memoire_graphique = cerveau.memoire_graphique
 
 
 def choisir_modele():
@@ -92,16 +86,13 @@ class TropAncien(RuntimeError):
 
 
 def telecharger_modele(modele, avance):
-    requete = urllib.request.Request(cerveau.OLLAMA + "pull", json.dumps({"model": modele}).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(requete, timeout=300) as lignes:
-        for ligne in lignes:
-            etat = json.loads(ligne)
-            if "newer version" in str(etat.get("error")):
-                raise TropAncien("Ton Ollama est trop ancien.")
-            if etat.get("error"):
-                raise RuntimeError("Le téléchargement a échoué. Vérifie ta connexion et réessaie : il reprendra où il en était.")
-            if etat.get("total"):
-                avance("Téléchargement de son cerveau", etat.get("completed", 0), etat["total"])
+    for etat in cerveau.tirer(modele):
+        if "newer version" in str(etat.get("error")):
+            raise TropAncien("Ton Ollama est trop ancien.")
+        if etat.get("error"):
+            raise RuntimeError("Le téléchargement a échoué. Vérifie ta connexion et réessaie : il reprendra où il en était.")
+        if etat.get("total"):
+            avance("Téléchargement de son cerveau", etat.get("completed", 0), etat["total"])
     if not present():
         raise RuntimeError("Son cerveau n'est pas arrivé en entier. Réessaie.")
 
